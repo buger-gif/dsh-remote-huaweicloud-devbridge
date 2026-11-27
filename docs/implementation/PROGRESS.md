@@ -24,7 +24,7 @@ Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
   `::1`，伪造 Host 即使带正确 API token 也 403；spec 0003 已归档（本机 0.1.4 实测 403）；
 - 本机 desktop profile 已安装 `0.1.4`，运行进程也是 `0.1.4`（Web `64637`、网关 `3081`）；
   伪造 Host 实测 403（`127.0.0.1.evil.com` / `127.0.0.1.nip.io` / `localhost.evil.com`）；
-- 本轮未提交改动（两条 spec 在办）：失败限流 `10 → 100`、面板「重置失败计数」与
+- 0.2.0 准备发布（tag 推送后由 OIDC）：失败限流 `10 → 100`、面板「重置失败计数」与
   `POST /api/gate/fails/reset`（spec 0004）；自启动开关持久化（spec 0005）——
   bundle patch 不再写死 `autoStart`，状态回显与保存后即时生效已补；
 - 本机 `~/.dsh/devbridge-remote/config.json` 已写入 `autoStart: true`（`600`），
@@ -49,7 +49,7 @@ Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
    不影响安装、不再出现在包页首屏。删除它需要 OTP，而 `npm unpublish` 被 npm 新策略
    拒绝（bypass-2FA 令牌不得执行该操作），网页亦不提供删除单版本入口。
    需要清掉时用支持 WebAuthn 的设备带 OTP 执行 `npm unpublish ...@0.0.0-stage`。
-3. **版本硬编码三处**：`lib/index.js`（2 处）/ `lib/control.js`（1 处），当前 `0.1.4`，
+3. **版本硬编码三处**：`lib/index.js`（2 处）/ `lib/control.js`（1 处），当前 `0.2.0`，
    长期改为从 `package.json` 读取；契约测试保证一致且不允许新增第四处。
 4. **本地发版已不可用 bypass 令牌**：策略收紧后只能走 OIDC（打 tag）或带 OTP 的交互式发布。
    这是预期行为，不要为了「图方便」把策略调回去。
