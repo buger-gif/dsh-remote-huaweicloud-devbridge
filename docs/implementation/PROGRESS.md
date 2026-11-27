@@ -3,7 +3,7 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-11-08 09:05 核对）
+## 现在到哪了（2026-11-27 16:30 核对）
 
 **已公开发布 0.1.4，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
@@ -21,9 +21,14 @@ Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
 - 0.1.3 修复 DSH 重启后的旧会话 Cookie：网关内存缓存 launch token 兑换结果，并在每个
   已鉴权 HTTP / WebSocket 请求转发前注入上游。已重启实测根路径 200；spec 0002 已归档；
 - 0.1.4 修复控制面 DNS rebinding：`hostIsLocal` 只接受精确 `127.0.0.1` / `localhost` /
-  `::1`，伪造 Host 即使带正确 API token 也 403；spec 0003 待重启后归档；
-- 本机 desktop profile 已安装 `0.1.4`，但运行进程仍是 `0.1.3`；重启前伪造 Host 仍返回
-  200，重启后应变为 403；
+  `::1`，伪造 Host 即使带正确 API token 也 403；spec 0003 已归档（本机 0.1.4 实测 403）；
+- 本机 desktop profile 已安装 `0.1.4`，运行进程也是 `0.1.4`（Web `64637`、网关 `3081`）；
+  伪造 Host 实测 403（`127.0.0.1.evil.com` / `127.0.0.1.nip.io` / `localhost.evil.com`）；
+- 本轮未提交改动（两条 spec 在办）：失败限流 `10 → 100`、面板「重置失败计数」与
+  `POST /api/gate/fails/reset`（spec 0004）；自启动开关持久化（spec 0005）——
+  bundle patch 不再写死 `autoStart`，状态回显与保存后即时生效已补；
+- 本机 `~/.dsh/devbridge-remote/config.json` 已写入 `autoStart: true`（`600`），
+  重启 DSH 后应由新代码自动起隧道；spec 0004 / 0005 实测通过后再归档。
 - 包设置页 Trusted Publisher：`buger-gif` / 本仓库 / `publish.yml`，状态 **Valid**，
   权限 `npm publish` + `npm stage publish` + `npm dist-tag`；
 - 发布访问策略已收紧为 **disallow bypass 2fa tokens**（npm 推荐项）；
@@ -50,11 +55,12 @@ Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
    这是预期行为，不要为了「图方便」把策略调回去。
 5. **端口对账假设隧道专用**：启动时会删除 `gatePort` 以外的端口；若未来允许把其他服务
    挂进同一条隧道，必须先重新设计清理边界并补 ADR。
-6. **spec 0003 待重启验收**：0.1.4 已安装，运行进程仍是 0.1.3；重启后复测伪造 Host
-   必须 403，再归档 spec 0003。
-7. **安全硬化项（不阻塞，但记着）**：`/__devbridge__/health` 对公网返回 upstream/stats
-   （低敏信息）；限流键在隧道后恒为 `127.0.0.1`，恶意请求可全局锁住登录（可用性 DoS）；
+6. **安全硬化项（不阻塞，但记着）**：`/__devbridge__/health` 对公网返回 upstream/stats
+   （低敏信息）；限流已放宽到 100 次 / 10 分钟、面板可一键清零，但计数键在隧道后恒为
+   `127.0.0.1`，一次刷新仍可能攒满次数把所有人锁住（可用性 DoS），按设备分桶尚未做；
    `POST /__devbridge__/login` 的错误令牌未计入失败限流；`dbr_session` 未加 `Secure`。
+7. **spec 0004 / 0005 待重启验收**：重启后确认「重置失败计数」按钮可用；在面板保存
+   `autoStart: true` 再重启，隧道应自动离开 `idle`（否则看 `/api/logs` 的 blocker）。
 
 ## 发布流程（现状）
 

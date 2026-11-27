@@ -237,6 +237,26 @@ export class Gate {
 
   #clearFails(ip) { this.fails.delete(ip); }
 
+  /** 当前窗口内的失败累计数；顺手清掉过期桶，让面板读数与实际判定一致。 */
+  failStats() {
+    let count = 0;
+    for (const [ip, row] of this.fails) {
+      if (this.now() - row.first > this.config.failWindowMs) {
+        this.fails.delete(ip);
+        continue;
+      }
+      count += row.count;
+    }
+    return { count, limit: this.config.maxFails };
+  }
+
+  /** 面板「重置失败计数」：清空全部计数桶，立即解除 429。 */
+  resetFails() {
+    const cleared = this.failStats().count;
+    this.fails.clear();
+    return cleared;
+  }
+
   #authorized(req) {
     const cookies = parseCookies(req.headers?.cookie);
     if (verifySession(cookies[COOKIE_NAME], this.accessToken, this.now())) return true;
@@ -544,6 +564,7 @@ export class Gate {
       port: this.config.gatePort,
       upstream: this.authority,
       stats: { ...this.stats },
+      fails: this.failStats(),
       launchExchange: { ...this.launchExchange },
     };
   }

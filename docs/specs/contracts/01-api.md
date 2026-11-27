@@ -19,11 +19,11 @@
 
 | 方法 | 路径 | 作用 | 返回要点 |
 | --- | --- | --- | --- |
-| `GET` | `/api/status` | 汇总状态 | `tunnel` / `gate` / `config` / `pairingUrl` / `accessToken` / `blockerHelp` / `launchTokenSource` / `launchExchange` |
+| `GET` | `/api/status` | 汇总状态 | `tunnel` / `gate` / `gate.fails` / `config`（含 `autoStart`） / `pairingUrl` / `accessToken` / `blockerHelp` / `launchTokenSource` / `launchExchange` |
 | `GET` | `/api/health` | 存活探针 | `ok`、`ts`、`uptime` |
 | `GET` | `/api/logs` | 增量拉环形日志 | `since` 查询参数，最多 120 条 |
 | `GET` | `/api/qr` | 扫码链接的 SVG 二维码 | 隧道未就绪返回 409 |
-| `GET` | `/api/config` | 当前配置与可编辑键 | `config`、`editable` |
+| `GET` | `/api/config` | 当前配置与可编辑键 | `config`（含 `autoStart`）、`editable` |
 
 ## 写接口（POST）
 
@@ -34,8 +34,9 @@
 | `POST` | `/api/restart` | 先停后起 | 返回隧道状态 |
 | `POST` | `/api/token/rotate` | 轮换访问令牌 | 立刻让旧链接与旧 Cookie 失效 |
 | `POST` | `/api/tunnel/forget` | 清掉持久化的隧道 ID / URL / 名 | 下次开启会重建 |
-| `POST` | `/api/config` | 写回 `config.json` | 只接受 `editable` 白名单键；端口与 CLI 路径需重启 DSH |
+| `POST` | `/api/config` | 写回 `config.json` | 只接受 `editable` 白名单键；返回 `patch` / `applied` / `note`；`autoStart` 立即回显，端口与 CLI 路径需重启 DSH |
 | `POST` | `/api/gate/start` | 单独拉起鉴权网关 | 返回网关状态 |
+| `POST` | `/api/gate/fails/reset` | 清空网关失败计数 | 立即解除 429；返回 `cleared` 与重置后的 `fails` |
 | `POST` | `/api/launch-url` | 登记 DSH 启动链接（含 `?token=`） | 解析失败返回 400；写回 `state.json` 的 `launchUrl`，供网关换 DSH 会话 |
 
 ## 网关自身路径（不经过控制面）

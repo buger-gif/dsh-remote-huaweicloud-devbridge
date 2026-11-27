@@ -120,6 +120,16 @@ export function apply(ctx, cordisConfig = {}) {
   const getConfig = () => config;
   const getGate = () => gate;
   const getTunnel = () => tunnel;
+  // 保存配置后本进程立即回显的键。autoStart 只影响下一次启动，改内存不会启动隧道；
+  // 端口 / CLI 路径等改动必须等重启，避免运行中的网关与配置口径不一致。
+  const applyLiveConfig = (patch) => {
+    const applied = [];
+    if (patch.autoStart !== undefined) {
+      config.autoStart = patch.autoStart;
+      applied.push("autoStart");
+    }
+    return applied;
+  };
   // DSH 的启动令牌存在进程内服务上，服务可能晚于插件加载；每次用前重新发现。
   const refreshLaunch = () => {
     launchInfo = discoverLaunchToken({ ctx, webCtx: bootCtx, webPort, state });
@@ -178,6 +188,7 @@ export function apply(ctx, cordisConfig = {}) {
       getConfig, state, getTunnel, getGate, log,
       getLaunchInfo: () => refreshLaunch(),
       setLaunchUrl: () => refreshLaunch(),
+      applyConfig: applyLiveConfig,
       version: "0.1.4",
     });
 

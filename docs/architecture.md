@@ -97,9 +97,16 @@ DevBridge 中继终止公网 TLS，看到的是到达网关的明文 HTTP。本�
 ## 配置与状态
 
 优先级（后者覆盖前者）：`DEFAULTS` < `config.json`（面板写回） < Cordis entry config
-< `DEVBRIDGE_REMOTE_*` 环境变量。未知键被忽略，端口与有效期有范围兜底。
+< `DEVBRIDGE_REMOTE_*` 环境变量。未知键被忽略，端口与有效期有范围兜底。插件自己的
+`cordis.patch.yml` 只插入插件行、不写 `config`，否则 bundle 层会按这个优先级把面板设置
+盖掉；显式配置留给 profile 补丁层。
 确切键表见 `docs/specs/contracts/02-config.md`，状态字段见
 `docs/specs/contracts/03-state.md`。
+
+失败计数只存在网关进程内存，不落 `state.json`：默认 100 次 / 10 分钟，达到上限后 429
+会挡住全部请求，直到窗口过期或人在面板点「重置失败计数」清零。隧道后的
+`remoteAddress` 恒为回环，所有远端设备共用一个计数桶，按设备分桶仍是待办，
+见 `docs/implementation/PROGRESS.md`。
 
 DSH 启动令牌按可靠性依次发现：人工粘贴的启动链接（`state.launchUrl` / `DSH_WEB_URL`）
 → 进程内服务的 `launchToken` / `authenticatedUrl()` → `~/.dsh/web-token` 兜底。

@@ -72,6 +72,18 @@ test("契约 02：配置键与默认值与 DEFAULTS 一致", () => {
   }
 });
 
+test("bundle patch：只插入插件行，不钉死运行时可调配置", () => {
+  const patch = read("dsh-plugin/cordis.patch.yml");
+  const code = patch.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+  assert.match(code, /- insert:/, "bundle patch 仍须把插件插进 profile");
+  assert.match(code, /id: dsh-remote-huaweicloud-devbridge/);
+  assert.doesNotMatch(code, /^\s+config:\s*$/m,
+    "bundle patch 写 config 会按 Cordis > config.json 的优先级盖掉面板设置");
+  for (const key of ["enabled", "autoStart", "gatePort", "tunnelExpirationHours", "protocol", "allowAnonymous"]) {
+    assert.doesNotMatch(code, new RegExp(`^\\s+${key}:`, "m"), `bundle patch 不应写 ${key}`);
+  }
+});
+
 test("契约 03：state.json 字段与代码一致", () => {
   const doc = read("docs/specs/contracts/03-state.md");
   const docFields = [...section(doc, "## 顶层").matchAll(/^\|\s*`([^`]+)`\s*\|/gm)]

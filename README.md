@@ -59,8 +59,10 @@ dsh web
 `dsh plugin add` 走 pnpm（默认不跑第三方 postinstall），所以首次「开启远控」还会按需懒安装
 （失败冷却 10 分钟）；手动补装用 `npx dsh-devbridge-install`。登录仍需用户自己完成。
 
-插件通过 `cordis.patch.yml` 挂进 web profile；默认 `enabled: true`、`autoStart: false`、
-`gatePort: 3081`、`allowAnonymous: true`（含义见下方安全说明）。配置项、API 速查与排障
+插件通过 `cordis.patch.yml` 挂进 web profile（bundle 只插入插件行，不写 config）；
+可调项默认值来自代码：`enabled: true`、`autoStart: false`、`gatePort: 3081`、
+`allowAnonymous: true`（含义见下方安全说明）。面板保存的配置写入
+`~/.dsh/devbridge-remote/config.json`，能覆盖这些默认值；配置项、API 速查与排障
 在 `dsh-plugin/README.md`，参数确切形状在 `docs/specs/contracts/02-config.md`。
 
 ## 30 秒上手
@@ -71,6 +73,8 @@ dsh web
 3. 远端打开链接，若提示登录，粘贴面板上的访问令牌。用完点「停止」。
 
 想改端口、隧道名、有效期、协议或 CLI 路径，在面板里改；端口与 CLI 路径类改动需重启 DSH 生效。
+远端若出现「尝试过多，请稍后再试」，是网关失败计数到了上限，在本机面板点「重置失败计数」
+即可立即解除，不必等 10 分钟窗口过期。
 
 ## 安全须知（用之前先看）
 

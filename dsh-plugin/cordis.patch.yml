@@ -1,18 +1,12 @@
 # dsh-remote-huaweicloud-devbridge — bundle patch
 #
-# 安装时自动把插件挂进 profile 组合。config 可在此覆盖，也可在
-# ~/.dsh/devbridge-remote/config.json 或插件侧边栏面板里改（面板优先）。
-# 所有项都有安全默认值，留空即可用。
+# 安装时自动把插件挂进 profile 组合。
+#
+# 这里**不写 config**：所有可调项都由 lib/config.js 的 DEFAULTS 提供，面板保存到
+# ~/.dsh/devbridge-remote/config.json 的值才能覆盖默认值。若在此钉死 autoStart 等键，
+# 它会按「Cordis entry config > config.json」的优先级把面板设置永久盖掉。
+# 需要运维级强制时，写到 profile 的 cordis.patch.yml（显式 config 仍优先），
+# 或用 DEVBRIDGE_REMOTE_* 环境变量（最高优先级）。
 - insert:
     - id: dsh-remote-huaweicloud-devbridge
       name: dsh-remote-huaweicloud-devbridge
-      config:
-        enabled: true
-        # 首次安装默认不自动联网；在侧边栏点「开启远控」后再决定是否设为 true。
-        autoStart: false
-        gatePort: 3081
-        tunnelExpirationHours: 72
-        protocol: auto
-        # DevBridge 隧道侧允许匿名，真正的门禁由插件内置网关承担（token + Cookie）。
-        # 若改为 false，远端浏览器还须先用华为云账号登录 DevBridge。
-        allowAnonymous: true

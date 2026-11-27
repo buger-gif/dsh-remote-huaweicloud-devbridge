@@ -21,6 +21,7 @@ test("配置：默认值与优先级", () => {
   assert.equal(base.gatePort, 3081);
   assert.equal(base.autoStart, false, "默认不自动联网");
   assert.equal(base.allowAnonymous, true, "默认由网关鉴权而非 DevBridge");
+  assert.equal(base.maxFails, 100, "默认 100 次，面板可重置");
 
   writeConfigFile({ gatePort: 4099, autoStart: true }, env);
   const withFile = resolveConfig({}, env);
@@ -30,6 +31,8 @@ test("配置：默认值与优先级", () => {
   const withCordis = resolveConfig({ gatePort: 5000, protocol: "https" }, env);
   assert.equal(withCordis.gatePort, 5000);
   assert.equal(withCordis.protocol, "https");
+  assert.equal(resolveConfig({ autoStart: false }, env).autoStart, false,
+    "profile 里显式写的 config 仍应能强制关闭面板开启的自启动");
 
   const withEnv = resolveConfig({}, { ...env, DEVBRIDGE_REMOTE_GATE_PORT: "6000", DEVBRIDGE_REMOTE_AUTOSTART: "false" });
   assert.equal(withEnv.gatePort, 6000);

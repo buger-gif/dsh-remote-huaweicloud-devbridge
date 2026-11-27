@@ -11,6 +11,12 @@
 < 环境变量 `DEVBRIDGE_REMOTE_*`（后者覆盖前者）。未知键静默忽略；`writeConfigFile`
 只写用户真正改过的键。`config.json` 目录 `700`、文件 `600`。
 
+插件自带的 `dsh-plugin/cordis.patch.yml` **只插入插件行，不写 `config`**：bundle 层的
+Cordis entry config 会盖掉面板写回的 `config.json`，写死 `autoStart: false` 就等于把
+面板开关作废。Cordis 层只用于 profile 的显式覆盖（例如运维强制关闭自启动）；环境变量
+仍然最高。面板保存 `autoStart` 后进程内立即回显，下一次 DSH 启动才据此自动开隧道；
+`gatePort` / `devbridgeBin` 与隧道参数需重启或重建隧道后生效。
+
 ## 键与默认值
 
 | 键 | 类型 | 默认值 | 说明 |
@@ -30,7 +36,7 @@
 | `apiKeyEnv` | string | `HW_API_KEY` | 环境变量**名**，值永不写入仓库 |
 | `accessToken` | string | `""` | 为空时随机生成并写入 `state.json` |
 | `sessionTtlMinutes` | number | `720` | 网关会话 Cookie 有效期（分钟） |
-| `maxFails` | number | `10` | 同 IP 失败次数上限 |
+| `maxFails` | number | `100` | 窗口内失败次数上限；面板「重置失败计数」可一键清零 |
 | `failWindowMs` | number | `600000` | 失败计数窗口（毫秒） |
 | `reconnect` | bool | `true` | host 异常退出后是否重连 |
 | `reconnectDelayMs` | number | `5000` | 首次重连延迟 |
@@ -44,6 +50,8 @@
 - `tunnelExpirationHours` 夹到 1–720；`sessionTtlMinutes` 最小 1。
 - 布尔键接受 `0/false/no/off/空串` 为假；数值键非数字时回落到默认值。
 - `pickKnown` 只接受上表里的键：拼错的配置不会静默生效。
+- 失败计数只在网关进程内存里，不进 `state.json`；`POST /api/gate/fails/reset` 清空后
+  立即解除 429，进程重启同样清零。
 
 ## 环境变量对照
 

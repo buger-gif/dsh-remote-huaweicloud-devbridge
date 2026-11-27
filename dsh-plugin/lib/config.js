@@ -33,7 +33,7 @@ export const DEFAULTS = Object.freeze({
   /** 门禁。accessToken 为空时自动生成随机 token 并写入 state（权限 0600）。 */
   accessToken: "",
   sessionTtlMinutes: 720,
-  maxFails: 10,
+  maxFails: 100,
   failWindowMs: 600000,
 
   /** 隧道进程看护。 */
@@ -113,8 +113,8 @@ function readJson(file) {
   }
 }
 
-/** 只接受已知键，避免拼错的配置静默生效。 */
-function pickKnown(input, env = process.env) {
+/** 只接受已知键并做类型收敛，避免拼错的配置静默生效。 */
+export function pickKnown(input, env = process.env) {
   const out = {};
   if (!input || typeof input !== "object") return out;
   for (const [k, v] of Object.entries(input)) {

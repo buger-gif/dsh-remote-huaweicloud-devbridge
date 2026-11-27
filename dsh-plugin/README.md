@@ -46,9 +46,11 @@ dsh web
 # dsh plugin --profile web add dsh-remote-huaweicloud-devbridge
 ```
 
-`cordis.patch.yml` 安装时把插件插进 profile 组合，默认值：`enabled: true`、
-`autoStart: false`、`gatePort: 3081`、`tunnelExpirationHours: 72`、`protocol: auto`、
-`allowAnonymous: true`。**首次装完不会自动联网**，要在侧边栏点「开启远控」。
+`cordis.patch.yml` 安装时只把插件插进 profile 组合，不写 `config`；可调项默认值来自
+`DEFAULTS`：`enabled: true`、`autoStart: false`、`gatePort: 3081`、
+`tunnelExpirationHours: 72`、`protocol: auto`、`allowAnonymous: true`。面板保存的值写进
+`~/.dsh/devbridge-remote/config.json`，因此能覆盖默认值；profile 补丁层里显式写的 config
+仍优先。**首次装完不会自动联网**，要在侧边栏点「开启远控」。
 
 ```bash
 npm run doctor                      # 一键体检（不依赖 DSH 进程），阻塞项会给修复指引
@@ -78,7 +80,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 | 轮换令牌 | 换掉签名密钥，旧链接与已签发的会话 Cookie 同时失效 |
 | 保存并重新兑换 | 粘贴 DSH 启动链接（含 `token=`），重新发现令牌并兑换 DSH 会话 Cookie |
 | 停止 / 重启 / 忘记隧道 | 停 host、按需重建；「忘记」会清掉持久化的隧道 ID |
-| 改配置 | 写回 `~/.dsh/devbridge-remote/config.json`（`600`）；端口与 CLI 路径需重启 DSH 生效 |
+| 改配置 | 写回 `~/.dsh/devbridge-remote/config.json`（`600`）；`autoStart` 勾选即保存、立即回显，下次 DSH 启动生效；网关端口与 CLI 路径需重启 DSH，隧道参数需重建隧道 |
 | 粘贴 DSH 启动链接 | DSH 桌面端常把启动令牌只放内存；扫码后若主界面报 `authentication required`，把 `dsh web` 打印的完整链接粘进「DSH 会话兑换」保存一次，网关即可在服务端换到 DSH 会话 Cookie |
 
 不依赖客户端注入时，可直接打开独立控制页 `http://127.0.0.1:3080/plugins/devbridge-remote/`。
@@ -88,7 +90,8 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 ## 配置
 
 优先级（后者覆盖前者）：`DEFAULTS` < `config.json`（面板写入） < Cordis entry config
-< 环境变量（前缀 `DEVBRIDGE_REMOTE_*`）。常用项：
+< 环境变量（前缀 `DEVBRIDGE_REMOTE_*`）。插件自带的 bundle patch 不写 config，面板设置才
+不会被默认值盖掉；profile 补丁层里的显式 config 仍优先。常用项：
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -97,7 +100,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 | `webPort` | `0` | `0` 表示运行时向 `ctx.webServer` 探测 DSH 实际端口 |
 | `tunnelExpirationHours` | `72` | 隧道有效期，范围 1–720 |
 | `allowAnonymous` | `true` | 远端免华为云登录；**不等于免插件令牌** |
-| `sessionTtlMinutes` / `maxFails` / `failWindowMs` | `720` / `10` / `600000` | 会话有效期与同 IP 失败限流 |
+| `sessionTtlMinutes` / `maxFails` / `failWindowMs` | `720` / `100` / `600000` | 会话有效期与失败限流；面板可重置计数 |
 
 确切形状在 `docs/specs/contracts/02-config.md`；本表只是速查，冲突时以契约为准并同 commit 改文档。
 
@@ -106,7 +109,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 控制面前缀 `/plugins/devbridge-remote`，请求需带页面注入的 `x-devbridge-api` 头；
 独立控制页会自动带上。典型接口：`GET /api/status`、`POST /api/start`、
 `POST /api/stop`、`POST /api/token/rotate`、`GET /api/qr`、`POST /api/config`、
-`POST /api/launch-url`。
+`POST /api/launch-url`、`POST /api/gate/fails/reset`。
 完整路由、方法与返回体在 `docs/specs/contracts/01-api.md`。
 
 ## 连不上怎么办
@@ -121,6 +124,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 | `gate-failed` | `gatePort` 被占用：`lsof -nP -iTCP:3081 -sTCP:LISTEN` 查一下，改端口后重启 DSH |
 | host 已启动但无 URL | 看面板日志的中继连通性提示；必要时点「忘记隧道」重建 |
 | 扫码后 DSH 主界面报 `authentication required` | 0.1.3 起网关会自动刷新 DSH 会话 Cookie，通常刷新页面即可；仍失败说明启动令牌过期，把 `dsh web` 打印的完整链接粘进面板「DSH 会话兑换」保存一次，重新扫码 |
+| 远端页面显示「尝试过多，请稍后再试」 | 网关失败计数达上限（默认 100 次 / 10 分钟）。在本机面板点「重置失败计数」立即解除，或等窗口过期；隧道后所有设备共用一个计数桶 |
 
 先跑 `npm run doctor`，它会按上表逐项给出「就绪 / 警告 / 阻塞」；
 发布前的剩余待办见 `docs/implementation/PROGRESS.md`。

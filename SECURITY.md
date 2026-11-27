@@ -32,7 +32,7 @@ Node / DSH / devbridge CLI 版本。**不要在报告里粘贴可用的公网链
   时必须同源、请求头 `x-devbridge-api` 必须等于进程启动时随机生成的一次性值。
   该值只注入页面内存，不落盘、不进日志，DSH 重启即换。
 - **公网侧四道**：扫码链接 `/?t=<令牌>` 或登录页提交令牌 → HMAC 签名会话 Cookie →
-  同 IP 连续失败限流（默认 10 次 / 10 分钟）→ 转发前把外部 authority 重写成 loopback，
+  失败计数限流（默认 100 次 / 10 分钟，本机面板可一键清零）→ 转发前把外部 authority 重写成 loopback，
   并剥离 `Authorization`、`X-Forwarded-*`、`X-Real-IP` 与网关自身会话 Cookie。
   HTTP 与 WebSocket 走同一套判定。
 - 因此：**能进 DSH 的前提是已经拿到那把令牌**（或已有有效会话 Cookie）。

@@ -132,6 +132,7 @@ test("宿主装配：注册同源路由、注入客户端变量、独立控制�
     assert.ok(status.accessToken, "应生成访问令牌");
     assert.equal(status.gate.port, gatePort);
     assert.equal(status.tunnel.phase, "idle", "默认不自动联网");
+    assert.deepEqual(status.gate.fails, { count: 0, limit: 100 }, "状态应带出失败计数与阈值");
 
     // 只读接口：绝不在这里调 /api/start —— 那会真的去华为云创建隧道。
     // 隧道启动链由 tunnel.test.mjs 用注入的 CLI mock 覆盖。
@@ -142,12 +143,56 @@ test("宿主装配：注册同源路由、注入客户端变量、独立控制�
     const confBody = await conf.json();
     assert.equal(confBody.ok, true);
     assert.ok(confBody.editable.includes("autoStart"));
+    assert.equal(confBody.config.autoStart, false, "状态回显应带 autoStart，默认 false");
+
+    // 保存自启动：既要落盘，也要在本进程立即回显，面板才不会每 5 秒被旧值刷回去。
+    const saveConf = await fetch(`${base}${PREFIX}/api/config`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-devbridge-api": tokenVar.value },
+      body: JSON.stringify({ autoStart: true }),
+    });
+    assert.equal(saveConf.status, 200);
+    const saved = await saveConf.json();
+    assert.equal(saved.ok, true);
+    assert.equal(saved.patch.autoStart, true);
+    assert.deepEqual(saved.applied, ["autoStart"]);
+
+    const statusAfterSave = await fetch(`${base}${PREFIX}/api/status`, {
+      headers: { "x-devbridge-api": tokenVar.value },
+    });
+    const after = await statusAfterSave.json();
+    assert.equal(after.autoStart, true, "保存后进程内 autoStart 应立即回显");
+    assert.equal(after.config.autoStart, true, "config 视图也应带新的 autoStart");
+    assert.equal(after.tunnel.phase, "idle", "保存自启动不应在本次进程里直接开隧道");
+
+    const confFile = path.join(tmpHome, "devbridge-remote", "config.json");
+    assert.equal(fs.existsSync(confFile), true, "面板保存应写入 config.json");
+    assert.equal(JSON.parse(fs.readFileSync(confFile, "utf8")).autoStart, true);
+    assert.equal(fs.statSync(confFile).mode & 0o777, 0o600);
 
     const logs = await fetch(`${base}${PREFIX}/api/logs`, {
       headers: { "x-devbridge-api": tokenVar.value },
     });
     assert.equal(logs.status, 200);
     assert.equal((await logs.json()).ok, true);
+
+    const reset = await fetch(`${base}${PREFIX}/api/gate/fails/reset`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-devbridge-api": tokenVar.value },
+      body: "{}",
+    });
+    assert.equal(reset.status, 200);
+    const resetBody = await reset.json();
+    assert.equal(resetBody.ok, true);
+    assert.equal(resetBody.cleared, 0);
+    assert.deepEqual(resetBody.fails, { count: 0, limit: 100 });
+
+    const resetDenied = await fetch(`${base}${PREFIX}/api/gate/fails/reset`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+    assert.equal(resetDenied.status, 401, "缺控制面 token 不能重置计数");
 
     // 状态文件权限
     const stateFile = path.join(tmpHome, "devbridge-remote", "state.json");

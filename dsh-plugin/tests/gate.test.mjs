@@ -220,6 +220,27 @@ test("错误令牌被拒绝，连续失败触发限流", async () => {
   }
 });
 
+test("重置失败计数立即解除 429，且读数与阈值一致", async () => {
+  const cfg = baseConfig({ maxFails: 3, failWindowMs: 60000 });
+  const g = new Gate({ config: cfg, accessToken: TOKEN, logger: silent, webPort: upPort, launchToken: () => "" });
+  await g.start();
+  const port = g.server.address().port;
+  try {
+    for (let i = 0; i < 3; i += 1) {
+      await fetch(`http://127.0.0.1:${port}/?t=WRONG`, { redirect: "manual" });
+    }
+    const limited = await fetch(`http://127.0.0.1:${port}/?t=${TOKEN}`, { redirect: "manual" });
+    assert.equal(limited.status, 429);
+    assert.deepEqual(g.status().fails, { count: 3, limit: 3 });
+    assert.equal(g.resetFails(), 3);
+    assert.deepEqual(g.status().fails, { count: 0, limit: 3 });
+    const ok = await fetch(`http://127.0.0.1:${port}/?t=${TOKEN}`, { redirect: "manual" });
+    assert.equal(ok.status, 302, "重置后正确令牌应能立刻签发会话");
+  } finally {
+    await g.stop();
+  }
+});
+
 test("health 只对本机可用", async () => {
   const r = await fetch(url("/__devbridge__/health"));
   assert.equal(r.status, 200);

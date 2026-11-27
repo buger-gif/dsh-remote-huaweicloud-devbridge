@@ -1,6 +1,6 @@
 /** 侧边栏面板 / 独立控制页共用的同源 API。 */
 import { toSvg } from "./qrcode.js";
-import { writeConfigFile } from "./config.js";
+import { writeConfigFile, pickKnown } from "./config.js";
 import { tokenFromUrl } from "./launch-token.js";
 
 const EDITABLE = new Set([
@@ -32,7 +32,7 @@ export function pairingUrlFor(tunnelUrl, token) {
 }
 
 export class Control {
-  constructor({ getConfig, state, getTunnel, getGate, log, getLaunchInfo = null, setLaunchUrl = null, getLaunchToken = null, version = "0.1.4" } = {}) {
+  constructor({ getConfig, state, getTunnel, getGate, log, getLaunchInfo = null, setLaunchUrl = null, getLaunchToken = null, applyConfig = null, version = "0.1.4" } = {}) {
     this.getConfig = getConfig;
     this.state = state;
     this.getTunnel = getTunnel;
@@ -40,6 +40,7 @@ export class Control {
     this.log = log;
     this.getLaunchInfo = getLaunchInfo || (() => ({ token: getLaunchToken ? getLaunchToken() : "", source: "legacy" }));
     this.setLaunchUrl = setLaunchUrl;
+    this.applyConfig = applyConfig;
     this.version = version;
   }
 
@@ -70,6 +71,7 @@ export class Control {
         `远端还打不开 DSH 主界面：${exchange.error || "会话未兑换"}。把终端里 dsh web 打印的完整链接（含 ?token=）粘到下方「DSH 启动链接」并保存，然后重新扫码。`,
       blockerHelp: t.blocker ? (BLOCKER_HELP[t.blocker] || t.lastError || t.blocker) : "",
       config: {
+        autoStart: cfg.autoStart,
         gateHost: cfg.gateHost,
         gatePort: cfg.gatePort,
         webPort: cfg.webPort,
@@ -156,11 +158,23 @@ export class Control {
       }
 
       if (path === "/api/config" && m === "POST") {
-        const patch = {};
-        for (const k of EDITABLE) if (body && body[k] !== undefined) patch[k] = body[k];
+        const raw = {};
+        for (const k of EDITABLE) if (body && body[k] !== undefined) raw[k] = body[k];
+        const patch = pickKnown(raw);
         writeConfigFile(patch);
-        this.log.info("配置已写入 config.json；端口/路径类改动需重启插件生效", Object.keys(patch).join(","));
-        return { status: 200, body: { ok: true, patch, note: "端口与 CLI 路径需重启 DSH 后生效" } };
+        const applied = this.applyConfig ? this.applyConfig(patch) : [];
+        this.log.info("配置已写入 config.json", Object.keys(patch).join(",") || "(无改动)");
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            patch,
+            applied,
+            note: applied.length
+              ? "已保存；可立即生效的配置已更新，网关端口、CLI 路径与隧道参数需重启或重建隧道后生效"
+              : "已保存；网关端口、CLI 路径与隧道参数需重启或重建隧道后生效",
+          },
+        };
       }
 
       if (path === "/api/launch-url" && m === "POST") {
@@ -176,6 +190,13 @@ export class Control {
       if (path === "/api/gate/start" && m === "POST") {
         if (!gate) throw new Error("网关未就绪");
         return { status: 200, body: { ok: true, gate: await gate.start() } };
+      }
+
+      if (path === "/api/gate/fails/reset" && m === "POST") {
+        if (!gate) throw new Error("网关未就绪");
+        const cleared = gate.resetFails();
+        this.log.info(`失败计数已重置（清除 ${cleared} 次记录）`);
+        return { status: 200, body: { ok: true, cleared, fails: gate.status().fails } };
       }
 
       return { status: 404, body: { ok: false, error: "not found", path } };

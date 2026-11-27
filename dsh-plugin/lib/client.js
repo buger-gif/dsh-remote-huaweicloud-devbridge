@@ -235,6 +235,7 @@ window.__ModuleLoader__.load({
     opts = opts || {};
     var S = { dead: false, busy: false, last: null, lastLog: 0, timer: null, qrFor: "" };
     var formFields = null;
+    var autoStartSaving = false;
     var badge = h("span", { class: "dbr-badge" }, h("i"), h("span", { text: "加载中" }));
     var refresh = h("button", { class: "dbr-mini", type: "button", text: "刷新", onclick: function () { load(); } });
     var head = h("div", { class: "dbr-head" },
@@ -248,7 +249,11 @@ window.__ModuleLoader__.load({
       if (!window.confirm("重签后，旧的扫码链接和已登录的远端会话会立即失效。继续？")) return;
       act("/api/token/rotate", "正在重签…");
     } });
-    var actions = h("div", { class: "dbr-actions" }, btnStart, btnStop, btnRestart, btnRotate);
+    var btnResetFails = h("button", { class: "dbr-btn", type: "button", text: "重置失败计数", onclick: function () {
+      act("/api/gate/fails/reset", "正在重置失败计数…");
+    } });
+    var actions = h("div", { class: "dbr-actions" }, btnStart, btnStop, btnRestart, btnRotate, btnResetFails);
+    var failsNote = h("div", { class: "dbr-note", text: "失败计数达到上限会暂时拒绝远端访问；隧道后所有设备共用一个计数桶，点「重置失败计数」可立即解除。" });
 
     var hint = h("div", { class: "dbr-hint" });
     hint.style.display = "none";
@@ -288,7 +293,7 @@ window.__ModuleLoader__.load({
     var form = buildForm();
 
     var body = h("div", { class: "dbr-body" },
-      section("控制", actions),
+      section("控制", actions, failsNote),
       hint,
       guideSec,
       section("连接", urlField, tokenField),
@@ -326,7 +331,7 @@ window.__ModuleLoader__.load({
     }
 
     function setBusy(on) {
-      [btnStart, btnStop, btnRestart, btnRotate].forEach(function (b) { b.disabled = on; });
+      [btnStart, btnStop, btnRestart, btnRotate, btnResetFails].forEach(function (b) { b.disabled = on; });
     }
 
     function saveLaunch() {
@@ -377,6 +382,7 @@ window.__ModuleLoader__.load({
         ["上游 DSH", (s.gate && s.gate.upstream) || "—"],
         ["host PID", t.pid || "—"],
         ["请求数", s.gate && s.gate.stats ? String(s.gate.stats.requests) : "0"],
+        ["失败计数", s.gate && s.gate.fails ? (s.gate.fails.count + " / " + s.gate.fails.limit) : "—"],
         ["DSH 会话", s.launchExchange && s.launchExchange.ok ? "已兑换" : "未兑换（" + ((s.launchExchange && s.launchExchange.error) || "未知") + "）"],
         ["令牌来源", s.launchTokenSource || "—"],
         ["有效期", (s.config && s.config.tunnelExpirationHours) + " 小时"],
@@ -440,7 +446,25 @@ window.__ModuleLoader__.load({
 
     function buildForm() {
       var f = {
-        autoStart: h("input", { type: "checkbox" }),
+        autoStart: h("input", { type: "checkbox", onchange: function () {
+          var want = f.autoStart.checked;
+          autoStartSaving = true;
+          f.autoStart.disabled = true;
+          api("/api/config", { method: "POST", body: { autoStart: want } })
+            .then(function () {
+              toast(want ? "已开启：下次启动 DSH 后自动开启远控" : "已关闭：下次启动 DSH 不再自动开启远控");
+              return load();
+            })
+            .then(function () {
+              autoStartSaving = false;
+              f.autoStart.disabled = false;
+            }, function (e) {
+              autoStartSaving = false;
+              f.autoStart.checked = !want;
+              f.autoStart.disabled = false;
+              toast("保存失败：" + e.message);
+            });
+        } }),
         allowAnonymous: h("input", { type: "checkbox" }),
         reconnect: h("input", { type: "checkbox" }),
         gatePort: h("input", { type: "number", min: "1", max: "65535" }),
@@ -449,7 +473,7 @@ window.__ModuleLoader__.load({
         devbridgeBin: h("input", { type: "text", placeholder: "留空自动查找" }),
       };
       var wrap = h("div", { class: "dbr-form" },
-        h("label", { class: "chk" }, f.autoStart, "DSH 启动后自动开启远控"),
+        h("label", { class: "chk" }, f.autoStart, "DSH 启动后自动开启远控（勾选即保存）"),
         h("label", { class: "chk" }, f.allowAnonymous, "隧道允许匿名（网关仍鉴权）"),
         h("label", { class: "chk" }, f.reconnect, "断线自动重连"),
         h("label", {}, "网关端口", f.gatePort),
@@ -479,7 +503,7 @@ window.__ModuleLoader__.load({
       if (!formFields || !form) return;
       var f = formFields;
       if (document.activeElement && form.contains(document.activeElement)) return;
-      f.autoStart.checked = !!c.autoStart;
+      f.autoStart.checked = autoStartSaving ? f.autoStart.checked : !!c.autoStart;
       f.allowAnonymous.checked = c.allowAnonymous !== false;
       f.reconnect.checked = c.reconnect !== false;
       f.gatePort.value = c.gatePort || 3081;
