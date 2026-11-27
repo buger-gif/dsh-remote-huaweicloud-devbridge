@@ -3,32 +3,35 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-11-27 16:30 核对）
+## 现在到哪了（2026-11-27 16:20 核对）
 
-**已公开发布 0.1.4，发布通道仍是 OIDC。** GitHub 公开仓库
+**已公开发布 0.2.0，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
-npm 包最新版 `dsh-remote-huaweicloud-devbridge@0.1.4`，由 `v0.1.4` tag 经
+npm 包最新版 `dsh-remote-huaweicloud-devbridge@0.2.0`，由 `v0.2.0` tag 经
 Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
 
 已核对的读数：
 
 - `bash scripts/gate.sh`：**6/6 全绿**（js-check / docs / contracts / secrets / tests / redlines）；
-  `v0.1.4` 的 GitHub Actions `test` 与 `publish` 工作流均 success；
-- npm 侧：`dist-tags.latest = 0.1.4`，tarball 直连 **HTTP 200 / 61,385 字节**，
-  22 个文件；`0.1.4` 带 SLSA provenance（`dist.attestations`）；
-- 包页 <https://www.npmjs.com/package/dsh-remote-huaweicloud-devbridge> 正常渲染 `0.1.4` 与中文 README；
+  `v0.2.0` 的 GitHub Actions `test`
+  （[45964112030](https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge/actions/runs/45964112030)）与
+  `publish`（[45964112044](https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge/actions/runs/45964112044)）均 success；
+- npm 侧：`dist-tags.latest = 0.2.0`，tarball 直连 **HTTP 200 / 63,330 字节**，
+  `shasum 0cdd3a24...`，22 个文件；`0.2.0` 带 SLSA provenance（`dist.attestations`）；
+- 包页 <https://www.npmjs.com/package/dsh-remote-huaweicloud-devbridge> 正常渲染 `0.2.0` 与中文 README；
 - 0.1.2 的端口自动对账已在临时隧道实测；spec 0001 已归档；
 - 0.1.3 修复 DSH 重启后的旧会话 Cookie：网关内存缓存 launch token 兑换结果，并在每个
   已鉴权 HTTP / WebSocket 请求转发前注入上游。已重启实测根路径 200；spec 0002 已归档；
 - 0.1.4 修复控制面 DNS rebinding：`hostIsLocal` 只接受精确 `127.0.0.1` / `localhost` /
   `::1`，伪造 Host 即使带正确 API token 也 403；spec 0003 已归档（本机 0.1.4 实测 403）；
-- 本机 desktop profile 已安装 `0.1.4`，运行进程也是 `0.1.4`（Web `64637`、网关 `3081`）；
-  伪造 Host 实测 403（`127.0.0.1.evil.com` / `127.0.0.1.nip.io` / `localhost.evil.com`）；
-- 0.2.0 准备发布（tag 推送后由 OIDC）：失败限流 `10 → 100`、面板「重置失败计数」与
+- 本机 desktop profile 是 `link:` 到工作区，运行进程仍是旧 `0.1.4`（Web `64637`、网关 `3081`）；
+  重启 DSH 后加载 `0.2.0`；伪造 Host 实测 403（`127.0.0.1.evil.com` / `127.0.0.1.nip.io` /
+  `localhost.evil.com`）；
+- 0.2.0 已发布：失败限流 `10 → 100`、面板「重置失败计数」与
   `POST /api/gate/fails/reset`（spec 0004）；自启动开关持久化（spec 0005）——
   bundle patch 不再写死 `autoStart`，状态回显与保存后即时生效已补；
 - 本机 `~/.dsh/devbridge-remote/config.json` 已写入 `autoStart: true`（`600`），
-  重启 DSH 后应由新代码自动起隧道；spec 0004 / 0005 实测通过后再归档。
+  重启 DSH 后应由 `0.2.0` 自动起隧道；spec 0004 / 0005 实测通过后再归档。
 - 包设置页 Trusted Publisher：`buger-gif` / 本仓库 / `publish.yml`，状态 **Valid**，
   权限 `npm publish` + `npm stage publish` + `npm dist-tag`；
 - 发布访问策略已收紧为 **disallow bypass 2fa tokens**（npm 推荐项）；
@@ -45,7 +48,7 @@ Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
 
 1. **应用层加密已否决（ADR 0001）**：密码学核心与单测已随决策移除，`lib/` 下不再有
    `e2ee.js`。对外一律按「中继可见明文」表述；这不是待办，翻案须新起 ADR。
-2. **`0.0.0-stage` 残留版本**：仍在版本列表（`6 Versions`），但不指向 `latest`、
+2. **`0.0.0-stage` 残留版本**：仍在版本列表（`7 Versions`），但不指向 `latest`、
    不影响安装、不再出现在包页首屏。删除它需要 OTP，而 `npm unpublish` 被 npm 新策略
    拒绝（bypass-2FA 令牌不得执行该操作），网页亦不提供删除单版本入口。
    需要清掉时用支持 WebAuthn 的设备带 OTP 执行 `npm unpublish ...@0.0.0-stage`。
