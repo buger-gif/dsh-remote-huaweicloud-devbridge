@@ -64,6 +64,10 @@ Trusted Publishing 发布，仓库与账号里都不存在长期发布令牌。
    `POST /__devbridge__/login` 的错误令牌未计入失败限流；`dbr_session` 未加 `Secure`。
 7. **spec 0004 / 0005 待重启验收**：重启后确认「重置失败计数」按钮可用；在面板保存
    `autoStart: true` 再重启，隧道应自动离开 `idle`（否则看 `/api/logs` 的 blocker）。
+8. **残留 host 抢占隧道（spec 0006，待随重启验收）**：DSH 强制退出会留下
+   `devbridge host` 孤儿继续持有隧道，新启动只会无限重连。已实现「只清理父进程为 1
+   的同隧道残留 → 重试一次 → 仍占用则 `tunnel-busy` 阻塞」；12-03 14:42 本机手工
+   结束孤儿后自愈拿到 URL，新逻辑需重启 DSH 后复验一次。
 
 ## 发布流程（现状）
 

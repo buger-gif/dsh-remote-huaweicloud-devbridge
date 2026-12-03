@@ -45,6 +45,44 @@ export function stripAnsi(text) {
   return String(text ?? "").replace(ANSI_RE, "");
 }
 
+/**
+ * host 报「隧道已有监听者」的特征。CLI 遇到这种情况会打印一行 ERROR、
+ * 然后**以退出码 0 退出**，只看退出码会把「被占用」误判成正常结束。
+ */
+export const DUPLICATE_HOST_RE = /duplicate\s+host|already\s+has\s+a\s+listener|tunnel\s+already\s+has/i;
+
+function processAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e?.code === "EPERM";
+  }
+}
+
+/**
+ * 从 `ps -axo pid=,ppid=,command=` 里挑出**孤儿** host 进程：
+ * 父进程是 1（原 DSH 已退出，子进程被 reparent）且命令恰好是
+ * `devbridge host <tunnelId>`。父进程仍在的实例不碰——那可能是另一个
+ * DSH 正在正常使用同一条隧道，误杀会打断别人的远控。
+ */
+export function findStaleHosts(tunnelId, psText) {
+  const id = String(tunnelId || "").trim();
+  if (!id) return [];
+  const out = [];
+  for (const line of String(psText || "").split(/\r?\n/)) {
+    const row = line.trim().match(/^(\d+)\s+(\d+)\s+(.+)$/);
+    if (!row) continue;
+    const pid = Number(row[1]);
+    const ppid = Number(row[2]);
+    if (!pid || ppid !== 1) continue;
+    const hit = row[3].match(/(?:^|[/\s])devbridge\s+host\s+(\S+)\s*$/);
+    if (!hit || hit[1] !== id) continue;
+    out.push({ pid, ppid, command: row[3] });
+  }
+  return out;
+}
+
 /** 从 `devbridge port list` 表格里取端口号；只认每行首个 1–65535 的整数。 */
 export function parsePortList(text) {
   const ports = new Set();
@@ -207,6 +245,9 @@ export class TunnelManager {
     this.hostBuffer = "";
     this.hostUrls = new Set();
     this.hostSettled = false;
+    this.hostDuplicate = false;
+    this.hostErrorLine = "";
+    this.reclaimCount = 0;
     this.portsAligned = false;
   }
 
@@ -530,6 +571,8 @@ export class TunnelManager {
     this.hostBuffer = "";
     this.hostUrls = new Set();
     this.hostSettled = false;
+    this.hostDuplicate = false;
+    this.hostErrorLine = "";
     // 旧入口先清掉：宁可暂时没有链接，也不让上一轮的残留 URL 继续出现在面板/二维码里。
     this.tunnelUrl = "";
     this.state.patch({ tunnelUrl: "" });
@@ -545,6 +588,10 @@ export class TunnelManager {
         this.outputTail.push(trimmed);
         if (this.outputTail.length > 40) this.outputTail.shift();
         this.log.debug("host:", trimmed.slice(0, 300));
+        if (DUPLICATE_HOST_RE.test(trimmed)) {
+          this.hostDuplicate = true;
+          this.hostErrorLine = trimmed;
+        }
       }
       // 只在完整行上选 URL，避免 chunk 边界把 URL 截断后写进 state。
       const text = lines.join("\n");
@@ -583,6 +630,8 @@ export class TunnelManager {
       if (this.disposed || this.phase === "stopped") return;
       this.log.warn(`host 退出 (code=${code}, signal=${signal || "none"})`);
       this.tunnelUrl = "";
+      // 隧道被占用由 startHost() 统一自愈/阻塞，这里不排重连，避免无限刷同一错误。
+      if (this.hostDuplicate) return;
       this.#scheduleReconnect();
     });
 
@@ -593,10 +642,80 @@ export class TunnelManager {
       if (!this.hostChild) break;
     }
     if (!this.tunnelUrl) this.#adoptSingleUrl();
+    if (this.hostDuplicate) return this.#handleDuplicateHost();
     if (!this.tunnelUrl) {
       this.lastError = "host 已启动但没有给出可用入口；请点「重启远控」重试（插件会自动对齐隧道端口）";
       this.log.warn(this.lastError);
     }
+    return this.tunnelUrl;
+  }
+
+  /** 结束当前 host 子进程；不改 phase、不排重连（自愈路径专用）。 */
+  async #killHostChild() {
+    const child = this.hostChild;
+    this.hostChild = null;
+    this.pid = null;
+    if (!child || child.exitCode !== null) return;
+    const exited = new Promise((r) => child.once("exit", r));
+    try {
+      if (this.processGroup && process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGTERM");
+      else child.kill("SIGTERM");
+    } catch {
+      try { child.kill("SIGTERM"); } catch { /* noop */ }
+    }
+    await Promise.race([exited, new Promise((r) => setTimeout(r, 1500))]);
+    if (child.exitCode === null) {
+      try { child.kill("SIGKILL"); } catch { /* noop */ }
+    }
+  }
+
+  /**
+   * 清理父进程已退出的残留 host。只动 ppid === 1 的同隧道 host，
+   * 扫描失败或没有孤儿时返回空数组，由调用方给出明确的 blocker。
+   */
+  async #reclaimStaleHosts(reason) {
+    if (process.platform === "win32") return [];
+    let text = "";
+    try {
+      const r = await this.execFile("ps", ["-axo", "pid=,ppid=,command="], { timeout: 5000, allowFailure: true });
+      text = `${r.stdout || ""}\n${r.stderr || ""}`;
+    } catch (e) {
+      this.log.debug(`读取进程列表失败，跳过残留清理: ${e?.message || e}`);
+      return [];
+    }
+    const stale = findStaleHosts(this.tunnelId, text);
+    if (!stale.length) return [];
+    this.log.warn(`${reason}；清理残留 host：${stale.map((s) => `PID ${s.pid}`).join("、")}`);
+    for (const s of stale) {
+      try { process.kill(s.pid, "SIGTERM"); } catch { /* 已退出 */ }
+    }
+    const deadline = Date.now() + 3000;
+    while (Date.now() < deadline && stale.some((s) => processAlive(s.pid))) {
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    for (const s of stale) {
+      if (!processAlive(s.pid)) continue;
+      try { process.kill(s.pid, "SIGKILL"); } catch { /* 已退出 */ }
+    }
+    return stale;
+  }
+
+  /** 隧道被占用：先清理孤儿再重试一次；清不掉就明确阻塞，不无限重连。 */
+  async #handleDuplicateHost() {
+    this.log.warn(`隧道 ${this.tunnelId} 已被另一个 devbridge host 占用：${this.hostErrorLine.slice(0, 200)}`);
+    await this.#killHostChild();
+    if (this.reclaimCount < 1) {
+      this.reclaimCount += 1;
+      const stale = await this.#reclaimStaleHosts("检测到重复 host");
+      if (stale.length) {
+        await new Promise((r) => setTimeout(r, 500));
+        return this.startHost();
+      }
+    }
+    this.#block(
+      "tunnel-busy",
+      `隧道 ${this.tunnelId} 已被另一个 devbridge host 占用（可能是另一个 DSH 实例，或上次 DSH 被强制退出后的残留进程）。执行 ps ax | grep "devbridge host" 找到占用进程并结束，再点「重启远控」重试。`,
+    );
     return this.tunnelUrl;
   }
 
@@ -626,6 +745,7 @@ export class TunnelManager {
     if (this.disposed) throw new Error("manager disposed");
     if (!this.config.enabled) throw new Error("插件已在配置中禁用");
     if (this.phase === "hosting" && this.hostChild) return this.status();
+    this.reclaimCount = 0;
 
     const ok = await this.preflight();
     if (!ok) return this.status();
@@ -669,6 +789,9 @@ export class TunnelManager {
     this.phase = "idle";
     this.blocker = "";
     this.lastError = "";
+    this.reclaimCount = 0;
+    this.hostDuplicate = false;
+    this.hostErrorLine = "";
     this.tunnelId = this.state.get("tunnelId", "") || "";
   }
 

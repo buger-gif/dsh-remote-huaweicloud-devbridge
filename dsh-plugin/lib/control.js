@@ -14,6 +14,7 @@ const BLOCKER_HELP = {
   "cli-outdated": "CLI 是 v0.1.x，旧域名已下线。升级到 v0.2.x 后重建隧道。",
   "auth-required": "DevBridge 未登录。执行 devbridge auth login，或设置 HW_API_KEY 后执行 devbridge auth login --api-key \"$HW_API_KEY\"。",
   "gate-failed": "鉴权网关端口被占用或无法监听，检查 gatePort 配置。",
+  "tunnel-busy": "隧道已被另一个 devbridge host 占用（另一个 DSH 实例或上次强制退出的残留进程）。执行 ps ax | grep \"devbridge host\" 找到并结束占用进程，再点「重启远控」。",
 };
 
 /** 把公网 URL 与访问令牌拼成扫码链接；URL 一律来自 host 输出，不手工拼域名。 */

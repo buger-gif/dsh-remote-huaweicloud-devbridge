@@ -3,6 +3,17 @@
 本文件记录用户可见的变化。格式遵循 Keep a Changelog，版本规则见 `AGENTS.md §版本号管理`。
 日常改动只追加到「未发布」；只有发版提交才动 `dsh-plugin/package.json` 的 `version`。
 
+## 未发布
+
+### 修复
+
+- **隧道被残留 host 占用后能自动恢复**：DSH 被强制退出或崩溃时，`devbridge host`
+  子进程会被 reparent 到 PID 1 并继续占用隧道，新启动的 host 立刻被中继拒绝
+  （`duplicate host, tunnel already has a listener`，退出码仍是 0），面板只会无限重连。
+  现在插件只清理「父进程已退出」的同隧道残留（父进程仍在的实例一律不碰，避免打断
+  另一个 DSH），清完重试一次；清不掉则给出 `tunnel-busy` 与 `ps ax | grep "devbridge host"`
+  排查指引，不再空转。
+
 ## 0.2.0 — 2026-11-27
 
 ### 变更

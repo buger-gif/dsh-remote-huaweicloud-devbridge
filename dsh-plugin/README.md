@@ -122,6 +122,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 | `cli-outdated` | v0.1.x 域名已下线：升级 CLI 后重建隧道 |
 | `auth-required` | 执行 `devbridge auth login`，或设置 `HW_API_KEY` 后登录 |
 | `gate-failed` | `gatePort` 被占用：`lsof -nP -iTCP:3081 -sTCP:LISTEN` 查一下，改端口后重启 DSH |
+| `tunnel-busy` | 隧道被另一个 `devbridge host` 占用：插件会先清理父进程已退出的残留并重试一次；仍占用时执行 `ps ax \| grep "devbridge host"` 结束占用进程，再点「重启远控」 |
 | host 已启动但无 URL | 看面板日志的中继连通性提示；必要时点「忘记隧道」重建 |
 | 扫码后 DSH 主界面报 `authentication required` | 0.1.3 起网关会自动刷新 DSH 会话 Cookie，通常刷新页面即可；仍失败说明启动令牌过期，把 `dsh web` 打印的完整链接粘进面板「DSH 会话兑换」保存一次，重新扫码 |
 | 远端页面显示「尝试过多，请稍后再试」 | 网关失败计数达上限（默认 100 次 / 10 分钟）。在本机面板点「重置失败计数」立即解除，或等窗口过期；隧道后所有设备共用一个计数桶 |

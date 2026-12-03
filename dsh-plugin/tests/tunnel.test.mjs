@@ -8,6 +8,7 @@ import { PassThrough } from "node:stream";
 import {
   TunnelManager, extractTunnelUrl, extractTunnelId, findIdByName,
   parsePortList, extractTunnelUrls, pickTunnelUrl, urlPort,
+  findStaleHosts, DUPLICATE_HOST_RE,
 } from "../lib/tunnel.js";
 import { State } from "../lib/state.js";
 import { Log } from "../lib/log.js";
@@ -52,12 +53,29 @@ test("纯函数：port list 解析与多 URL 选择", () => {
   assert.equal(urlPort("not a url"), 0);
 });
 
-function fixture({ version = "v0.2.2-release", auth = "Logged in as tester" } = {}) {
+test("纯函数：只把父进程已退出的同隧道 host 当作残留", () => {
+  const ps = [
+    "  101     1 /Users/x/.huawei/bin/devbridge host c5ih2ok5",
+    "  102  9000 /Users/x/.huawei/bin/devbridge host c5ih2ok5",
+    "  103     1 /Users/x/.huawei/bin/devbridge host c5ih2ok5x",
+    "  104     1 /Users/x/.huawei/bin/devbridge host other123",
+    "  105     1 /usr/bin/other --host c5ih2ok5",
+    "not a ps line",
+  ].join("\n");
+  assert.deepEqual(findStaleHosts("c5ih2ok5", ps).map((s) => s.pid), [101]);
+  assert.deepEqual(findStaleHosts("", ps), []);
+  assert.deepEqual(findStaleHosts("c5ih2ok5", ""), []);
+  assert.equal(DUPLICATE_HOST_RE.test('level=ERROR msg="duplicate host, tunnel already has a listener" tunnelID=c5ih2ok5'), true);
+  assert.equal(DUPLICATE_HOST_RE.test(`host started\nTunnel URL: ${TUNNEL_URL}`), false);
+});
+
+function fixture({ version = "v0.2.2-release", auth = "Logged in as tester", hostBehavior = "normal", psText = "", reconnect = false } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-tunnel-"));
   const state = new State({ file: path.join(tmp, "state.json"), logger: silent });
   state.load();
   const calls = [];
   const exec = async (_bin, args) => {
+    if (_bin === "ps") return { stdout: psText, stderr: "" };
     calls.push(args);
     const has = (...flags) => flags.some((f) => args.includes(f));
     if (args[0] === "version") return { stdout: `devbridge version ${version}\n`, stderr: "" };
@@ -85,14 +103,24 @@ function fixture({ version = "v0.2.2-release", auth = "Logged in as tester" } = 
     child.pid = undefined;
     child.exitCode = null;
     child.kill = () => { child.exitCode = 0; child.emit("exit", 0, null); return true; };
-    setTimeout(() => child.stdout.write(`host started\nTunnel URL: ${TUNNEL_URL}\n`), 5);
+    const duplicate = hostBehavior === "duplicate-always"
+      || (hostBehavior === "duplicate-then-ok" && spawnCalls.length === 1);
+    if (duplicate) {
+      setTimeout(() => {
+        child.stderr.write('level=ERROR msg="duplicate host, tunnel already has a listener" tunnelID=noh56s7x\n');
+        child.exitCode = 0;
+        child.emit("exit", 0, null);
+      }, 5);
+    } else {
+      setTimeout(() => child.stdout.write(`host started\nTunnel URL: ${TUNNEL_URL}\n`), 5);
+    }
     return child;
   };
   const config = {
     enabled: true, autoStart: false, gatePort: 3081, webHost: "127.0.0.1", webPort: 3080,
     tunnelName: "dsh-remote-unit", tunnelDescription: "dsh远控隧道", tunnelExpirationHours: 72,
     protocol: "auto", allowAnonymous: true, devbridgeBin: "/bin/echo", apiKeyEnv: "HW_API_KEY",
-    reconnect: false, reconnectDelayMs: 10, reconnectMaxDelayMs: 10, connectTimeoutMs: 2000,
+    reconnect, reconnectDelayMs: 10, reconnectMaxDelayMs: 10, connectTimeoutMs: 2000,
     logLevel: "silent",
   };
   const manager = new TunnelManager({
@@ -333,6 +361,33 @@ test("host 异常退出且关闭重连时不私自拉起新进程", async () => 
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(manager.phase, "hosting");
   assert.equal(spawnCalls.length, hostsBefore);
+});
+
+test("隧道被占：清理父进程已退出的残留 host 后重试成功", async () => {
+  const { manager, state, spawnCalls } = fixture({
+    hostBehavior: "duplicate-then-ok",
+    psText: "  999999     1 /opt/homebrew/bin/devbridge host noh56s7x\n",
+  });
+  const st = await manager.start();
+  assert.equal(st.blocker, "");
+  assert.equal(st.phase, "hosting");
+  assert.equal(st.tunnelUrl, TUNNEL_URL);
+  assert.equal(spawnCalls.filter((a) => a[0] === "host").length, 2, "自愈只重试一次");
+  assert.equal(state.get("tunnelUrl"), TUNNEL_URL);
+});
+
+test("隧道被占且没有可清理的残留：明确阻塞，不无限重连", async () => {
+  const { manager, spawnCalls } = fixture({
+    hostBehavior: "duplicate-always",
+    psText: "  4242  9000 /opt/homebrew/bin/devbridge host noh56s7x\n",
+    reconnect: true,
+  });
+  const st = await manager.start();
+  assert.equal(st.phase, "blocked");
+  assert.equal(st.blocker, "tunnel-busy");
+  assert.match(st.lastError, /noh56s7x/);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(spawnCalls.filter((a) => a[0] === "host").length, 1, "阻塞后不应再自动拉起 host");
 });
 
 test("cli-missing 时运行时懒安装：补装成功后继续预检并起隧道", async () => {
