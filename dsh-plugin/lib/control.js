@@ -33,7 +33,7 @@ export function pairingUrlFor(tunnelUrl, token) {
 }
 
 export class Control {
-  constructor({ getConfig, state, getTunnel, getGate, log, getLaunchInfo = null, setLaunchUrl = null, getLaunchToken = null, applyConfig = null, version = "0.2.0" } = {}) {
+  constructor({ getConfig, state, getTunnel, getGate, log, getLaunchInfo = null, setLaunchUrl = null, getLaunchToken = null, applyConfig = null, version = "0.2.1" } = {}) {
     this.getConfig = getConfig;
     this.state = state;
     this.getTunnel = getTunnel;

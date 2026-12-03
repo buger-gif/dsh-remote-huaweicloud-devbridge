@@ -3,7 +3,7 @@
 本文件记录用户可见的变化。格式遵循 Keep a Changelog，版本规则见 `AGENTS.md §版本号管理`。
 日常改动只追加到「未发布」；只有发版提交才动 `dsh-plugin/package.json` 的 `version`。
 
-## 未发布
+## 0.2.1 — 2026-12-03
 
 ### 修复
 
