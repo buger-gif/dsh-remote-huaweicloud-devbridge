@@ -3,22 +3,22 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-12-05 16:12 核对）
+## 现在到哪了（2026-12-05 16:20 核对）
 
-**最新发布 0.2.1，发布通道仍是 OIDC。** GitHub 公开仓库
+**最新发布 0.2.2，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
-npm 包 `dsh-remote-huaweicloud-devbridge@0.2.1` 由 `v0.2.1` tag 经 Trusted Publishing 发布，
+npm 包 `dsh-remote-huaweicloud-devbridge@0.2.2` 由 `v0.2.2` tag 经 Trusted Publishing 发布，
 仓库与账号里都不存在长期发布令牌。
 
 已核对的读数：
 
 - `bash scripts/gate.sh`：**6/6 全绿**（js-check / docs / contracts / secrets / tests / redlines）；
-  `v0.2.1` 的 `publish`
-  （[47053148839](https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge/actions/runs/47053148839)）
+  `v0.2.2` 的 `publish`
+  （[47498218755](https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge/actions/runs/47498218755)）
   整条 success（版本校验 → 全量门禁 → 打包预演 → OIDC 发布 → 发布后自检）；
-- npm 侧：`dist-tags.latest = 0.2.1`，tarball 直连 **HTTP 200 / 65,035 字节**，
-  `shasum bd5eaca6...`，22 个文件、解包 192,636 字节；带 SLSA provenance（`dist.attestations`）；
-- 包页 <https://www.npmjs.com/package/dsh-remote-huaweicloud-devbridge> 正常渲染 `0.2.1` 与中文 README；
+- npm 侧：`dist-tags.latest = 0.2.2`，tarball 直连 **HTTP 200 / 72,864 字节**，
+  `shasum 7d886d13...`，24 个文件、解包 214,940 字节；带 SLSA provenance（`dist.attestations`）；
+- 包页 <https://www.npmjs.com/package/dsh-remote-huaweicloud-devbridge> 正常渲染 `0.2.2` 与中文 README；
 - 0.2.1 修复（spec 0006）：DSH 异常退出留下的 `devbridge host` 会占住隧道，新启动只会无限重连。
   现在只清理父进程为 1 的同隧道残留并重试一次，清不掉就给 `tunnel-busy` 与排查命令；
   12-03 14:46 用真实 CLI 实测占用判定（不动父进程仍在的 host），自愈链路待重启 DSH 复验；
@@ -26,7 +26,7 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.1` 由 `v0.2.1` tag 经 Trusted Pu
   被一次无关的 profile 热更新重新 apply，当前加载工作区的 `0.2.1`。那次重载换了控制面
   令牌，已打开的窗口因此一直「未就绪」；修复见 spec 0007（进程级稳定令牌 + 面板 401 提示）。
   `~/.dsh/devbridge-remote/config.json` 已写 `autoStart: true`（`600`）；
-- **远端首屏慢已修复（spec 0008 已归档）**：网关新增 brotli 重压缩（在线 q10、预热 q11）
+- **远端首屏慢已修复（spec 0008 已归档，随 0.2.2 发布）**：网关新增 brotli 重压缩（在线 q10、预热 q11）
   + 磁盘缓存 + hashed 资源 `immutable` + 启动预热，经插件热重载与隧道 host 重启后已上远端。
   实测首屏 wire 4.76 MB → **2.89 MB**，headless Chrome 冷加载（清缓存、62 请求）
   导航到 load 结束 **1.6 s**；同口径隧道下行约 2 MB/s——注意这与 12-05 上午测到的
