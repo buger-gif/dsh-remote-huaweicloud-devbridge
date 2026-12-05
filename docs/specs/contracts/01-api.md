@@ -8,7 +8,8 @@
 
 - 前缀 `/plugins/devbridge-remote`，注册在 DSH 的 `webServer` 上，同源，不另起服务。
 - `handler` 先过三层：连接来自回环、`Host` 是回环名、带 `Origin` 时同源；
-  再要求请求头 `x-devbridge-api` 等于进程启动时生成的随机值（页面注入，不落盘）。
+  再要求请求头 `x-devbridge-api` 等于进程内首次生成、跨插件重载复用的随机值
+  （页面注入，不落盘；DSH 重启才换）。
 - 请求体 JSON，上限 1 MiB；`OPTIONS` 直接 204。出错返回
   `{ ok: false, error: "<一句话原因>" }`，成功返回 `{ ok: true, ... }`。
 - `/api/status` 会返回 `accessToken` 与带令牌的 `pairingUrl`：**只给已通过控制面校验的页面**，

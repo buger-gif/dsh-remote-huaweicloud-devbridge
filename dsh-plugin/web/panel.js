@@ -144,10 +144,40 @@
     if (opts.body) init.body = JSON.stringify(opts.body);
     return fetch(API + path, init).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (d) {
-        if (!r.ok) throw new Error(d.error || ("HTTP " + r.status));
+        if (!r.ok) {
+          var err = new Error(d.error || ("HTTP " + r.status));
+          err.status = r.status;
+          throw err;
+        }
         return d;
       });
     });
+  }
+
+  /** 401 只说明页面里的控制面令牌过期，不代表隧道/网关不可用。 */
+  function staleToken(e) {
+    return !!e && e.status === 401;
+  }
+
+  // 桌面壳只在 Host 启动时缓存一次注入，刷新页面也拿不到新令牌；只能转独立页或重启 DSH。
+  var DESKTOP = typeof location !== "undefined" && location.protocol === "dsh-app:";
+
+  /** 401 时的恢复入口：Web 刷新拿新注入；桌面转独立页；独立页自身只需刷新。 */
+  function recoveryActions(standalone) {
+    var row = h("div", { class: "dbr-actions", style: "margin-top:8px" });
+    if (DESKTOP && !standalone) {
+      row.appendChild(h("button", { class: "dbr-btn primary", type: "button", text: "转到独立控制页", onclick: function () {
+        location.assign(API + "/");
+      } }));
+      return row;
+    }
+    row.appendChild(h("button", { class: "dbr-btn primary", type: "button", text: "刷新页面", onclick: function () { location.reload(); } }));
+    if (!standalone) {
+      row.appendChild(h("button", { class: "dbr-btn", type: "button", text: "打开独立控制页", onclick: function () {
+        location.assign(API + "/");
+      } }));
+    }
+    return row;
   }
 
   var toastTimer = null;
@@ -227,6 +257,7 @@
     var S = { dead: false, busy: false, last: null, lastLog: 0, timer: null, qrFor: "" };
     var formFields = null;
     var autoStartSaving = false;
+    var standalone = !!opts.standalone;
     var badge = h("span", { class: "dbr-badge" }, h("i"), h("span", { text: "加载中" }));
     var refresh = h("button", { class: "dbr-mini", type: "button", text: "刷新", onclick: function () { load(); } });
     var head = h("div", { class: "dbr-head" },
@@ -428,10 +459,14 @@
         return loadLogs();
       }).catch(function (e) {
         if (S.dead) return;
+        var stale = staleToken(e);
         badge.className = "dbr-badge bad";
-        badge.lastChild.textContent = "控制面不可达";
+        badge.lastChild.textContent = stale ? "页面令牌过期" : "控制面不可达";
         hint.style.display = "";
-        hint.textContent = "无法读取插件状态：" + e.message + "。请确认插件已安装并重启过 DSH。";
+        hint.textContent = stale
+          ? "插件在后台重新加载过，这个页面里的控制台令牌已过期；隧道与网关不受影响。可先打开独立控制页继续使用；在桌面端彻底恢复请重启 DSH。"
+          : "无法读取插件状态：" + e.message + "。请确认插件已安装并重启过 DSH。";
+        if (stale) hint.appendChild(recoveryActions(standalone));
       });
     }
 
@@ -548,9 +583,19 @@
       return api("/api/status").then(function (s) {
         if (S.dead) return;
         var t = s.tunnel || {};
+        seat.title = "华为云 DevBridge 远控";
         dot.className = "dbr-seat-dot" + (t.phase === "hosting" && t.tunnelUrl ? " on" : t.phase === "blocked" ? " bad" : "");
         label.textContent = t.phase === "hosting" && t.tunnelUrl ? "华为云远控 · 在线" : "华为云远控";
-      }).catch(function () { if (!S.dead) label.textContent = "华为云远控（未就绪）"; });
+      }).catch(function (e) {
+        if (S.dead) return;
+        if (staleToken(e)) {
+          dot.className = "dbr-seat-dot bad";
+          label.textContent = DESKTOP ? "华为云远控 · 需重启 DSH" : "华为云远控 · 需刷新页面";
+          seat.title = "控制台令牌已过期（插件在后台重载过）；隧道本身不受影响，点开按提示恢复";
+        } else {
+          label.textContent = "华为云远控（未就绪）";
+        }
+      });
     }
     load();
     S.timer = setInterval(load, 20000);

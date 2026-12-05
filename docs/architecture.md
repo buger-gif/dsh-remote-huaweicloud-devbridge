@@ -29,7 +29,7 @@ DSH 的 Web 服务只监听 `127.0.0.1`，且对 `/api` 有 Host 信任围栏：
 
 控制面（同源，不经公网门禁的代理逻辑）：
   浏览器 ─▶ /plugins/devbridge-remote/*  ─▶ lib/index.js handler ─▶ lib/control.js
-           条件：回环来源 + 回环 Host + 同源 Origin + x-devbridge-api 一次性 token
+           条件：回环来源 + 回环 Host + 同源 Origin + x-devbridge-api 进程级 token
 ```
 
 两条路径是分开的：**公网流量走网关**，**控制面板走 DSH 自己的同源路由**。
@@ -39,7 +39,8 @@ DSH 的 Web 服务只监听 `127.0.0.1`，且对 `/api` 有 Host 信任围栏：
 
 | 文件（`dsh-plugin/` 下） | 职责 | 不该做 |
 | --- | --- | --- |
-| `lib/index.js` | 宿主装配：注入 webServer、注册同源前缀、生成进程级 API token、启动/卸载生命周期 | 不实现业务判断，不开公网监听 |
+| `lib/index.js` | 宿主装配：注入 webServer、注册同源前缀、启动/卸载生命周期 | 不实现业务判断，不开公网监听 |
+| `lib/control-token.js` | 控制面 API token：进程内首次生成，跨插件重载复用 | 不落盘，不新增换取接口 |
 | `lib/config.js` | 配置优先级、路径换算、`config.json` 写回、未知键过滤 | 不依赖 DSH 内部模块，便于离线 import |
 | `lib/gate.js` | 鉴权反代：登录、Cookie、限流、头部清洗、HTTP/WS 透传、DSH 会话 Cookie 刷新 | 不落盘令牌或 DSH Cookie，不把外部身份头带给上游 |
 | `lib/tunnel.js` | devbridge CLI 适配、预检、建隧道、端口对账、起 host、重连看护、`blocker` 归因 | 不拼隧道域名，不假定 flag 名 |
@@ -60,8 +61,8 @@ DSH 的 Web 服务只监听 `127.0.0.1`，且对 `/api` 有 Host 信任围栏：
    未登录 / 版本过旧 / 缺 CLI / 端口占用 → 明确 `blocker`，不静默重试。
 3. **令牌即密钥**：随机 24 字节 base64url；`verifySession` 以它为 HMAC 密钥，
    所以轮换令牌会让所有已签发 Cookie 同时失效。比较一律用 `timingSafeEqual`。
-4. **控制面隔离**：进程启动时生成的一次性 `x-devbridge-api` token 只注入页面内存，
-   DSH 重启即换；连接必须来自回环、`Host` 必须是**精确**回环名（`127.0.0.1` /
+4. **控制面隔离**：进程内首次生成、跨插件重载复用的 `x-devbridge-api` token 只注入页面内存，
+   DSH 重启才换；连接必须来自回环、`Host` 必须是**精确**回环名（`127.0.0.1` /
    `localhost` / `::1`，不接受 `127.*` 前缀，防 DNS rebinding）、带 `Origin` 时必须同源。
 5. **匿名 ≠ 放行**：`allowAnonymous: true` 只省掉远端华为云登录，令牌校验照旧。
 6. **数据只在本地**：`~/.dsh/devbridge-remote/` 目录 `700`、文件 `600`；

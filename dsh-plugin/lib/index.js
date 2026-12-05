@@ -8,8 +8,8 @@
  * 插件本身不监听公网端口；所有对外流量都走 DevBridge 的出站连接。
  * 控制面走 DSH 同源前缀 /plugins/devbridge-remote，另有独立控制页兜底。
  */
-import crypto from "node:crypto";
 import { resolveConfig, statePath as stateFilePath } from "./config.js";
+import { controlToken } from "./control-token.js";
 import { discoverLaunchToken, tokenFromUrl } from "./launch-token.js";
 import { State } from "./state.js";
 import { Log } from "./log.js";
@@ -19,7 +19,7 @@ import { Control } from "./control.js";
 import { renderPage } from "./page.js";
 
 const PREFIX = "/plugins/devbridge-remote";
-const API_TOKEN = crypto.randomBytes(24).toString("hex");
+const API_TOKEN = controlToken();
 const LOG = "[devbridge-remote]";
 const MAX_BODY = 1 << 20;
 

@@ -14,7 +14,8 @@ dsh-plugin/
 ├─ package.json               # dsh.bundle(patch) / dsh.client(inject) / exports / files
 ├─ cordis.patch.yml           # 把插件挂进 web profile，给安全默认值
 ├─ lib/
-│  ├─ index.js                # 宿主装配：同源控制面、一次性 API token、生命周期
+│  ├─ index.js                # 宿主装配：同源控制面、进程级 API token、生命周期
+│  ├─ control-token.js        # 控制面 token：进程内跨插件重载稳定
 │  ├─ config.js               # 配置优先级、路径换算、config.json 写回
 │  ├─ gate.js                 # 鉴权反向代理（HTTP + WebSocket）
 │  ├─ tunnel.js               # devbridge CLI 适配、host 常驻与重连看护
@@ -107,8 +108,9 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 ## 同源 API
 
 控制面前缀 `/plugins/devbridge-remote`，请求需带页面注入的 `x-devbridge-api` 头；
-独立控制页会自动带上。典型接口：`GET /api/status`、`POST /api/start`、
-`POST /api/stop`、`POST /api/token/rotate`、`GET /api/qr`、`POST /api/config`、
+独立控制页会自动带上。令牌在同一 DSH 进程内稳定，插件被 profile 热更新重新 apply 也不换，
+DSH 重启才换；页面里的旧令牌失效时面板会提示刷新页面或改开独立控制页。典型接口：
+`GET /api/status`、`POST /api/start`、`POST /api/stop`、`POST /api/token/rotate`、`GET /api/qr`、`POST /api/config`、
 `POST /api/launch-url`、`POST /api/gate/fails/reset`。
 完整路由、方法与返回体在 `docs/specs/contracts/01-api.md`。
 
@@ -122,6 +124,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 | `cli-outdated` | v0.1.x 域名已下线：升级 CLI 后重建隧道 |
 | `auth-required` | 执行 `devbridge auth login`，或设置 `HW_API_KEY` 后登录 |
 | `gate-failed` | `gatePort` 被占用：`lsof -nP -iTCP:3081 -sTCP:LISTEN` 查一下，改端口后重启 DSH |
+| 侧边栏「未就绪」或「需重启 DSH」，但隧道进程还在 | 插件被 profile 热更新重新 apply 过，页面里的控制面令牌过期；隧道不受影响。刷新页面，桌面端仍不行就重启 DSH，或直接开独立控制页 |
 | `tunnel-busy` | 隧道被另一个 `devbridge host` 占用：插件会先清理父进程已退出的残留并重试一次；仍占用时执行 `ps ax \| grep "devbridge host"` 结束占用进程，再点「重启远控」 |
 | host 已启动但无 URL | 看面板日志的中继连通性提示；必要时点「忘记隧道」重建 |
 | 扫码后 DSH 主界面报 `authentication required` | 0.1.3 起网关会自动刷新 DSH 会话 Cookie，通常刷新页面即可；仍失败说明启动令牌过期，把 `dsh web` 打印的完整链接粘进面板「DSH 会话兑换」保存一次，重新扫码 |

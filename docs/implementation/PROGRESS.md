@@ -3,7 +3,7 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-12-03 14:56 核对）
+## 现在到哪了（2026-12-05 16:01 核对）
 
 **最新发布 0.2.1，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
@@ -22,8 +22,10 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.1` 由 `v0.2.1` tag 经 Trusted Pu
 - 0.2.1 修复（spec 0006）：DSH 异常退出留下的 `devbridge host` 会占住隧道，新启动只会无限重连。
   现在只清理父进程为 1 的同隧道残留并重试一次，清不掉就给 `tunnel-busy` 与排查命令；
   12-03 14:46 用真实 CLI 实测占用判定（不动父进程仍在的 host），自愈链路待重启 DSH 复验；
-- 本机 desktop profile 是 `link:` 到工作区，运行进程仍是 10:51 启动的 `0.2.0`；
-  重启 DSH 后加载 `0.2.1`。`~/.dsh/devbridge-remote/config.json` 已写 `autoStart: true`（`600`）；
+- 本机 desktop profile 是 `link:` 到工作区；DSH 进程仍是 10:51 启动的那个，插件在 16:01
+  被一次无关的 profile 热更新重新 apply，当前加载工作区的 `0.2.1`。那次重载换了控制面
+  令牌，已打开的窗口因此一直「未就绪」；修复见 spec 0007（进程级稳定令牌 + 面板 401 提示）。
+  `~/.dsh/devbridge-remote/config.json` 已写 `autoStart: true`（`600`）；
 - 0.2.0 的失败限流 `10 → 100`、面板「重置失败计数」（spec 0004）与自启动开关持久化
   （spec 0005）已发布，spec 仍待重启逐项验收；
 - 0.1.x 历史：0001 端口自动对账、0002 旧会话 Cookie 刷新、0003 DNS rebinding 修复均已归档实测；
@@ -58,6 +60,9 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.1` 由 `v0.2.1` tag 经 Trusted Pu
 8. **spec 0006 待重启复验自愈链路**：0.2.1 已发布「清理父进程为 1 的残留 host →
    重试一次 → 仍占用则 `tunnel-busy`」；本机 12-03 14:42 手工结束孤儿后自愈拿到 URL，
    新代码需重启 DSH 后跑一次真实占用场景再归档。
+
+9. **spec 0007 待重启验收**：控制面令牌已改为进程内稳定、面板区分 401；重启 DSH 后确认
+   席位在线，再触发一次无关的 profile 热更新（插件重新 apply），不刷新页面确认席位仍在线。
 
 ## 发布流程（现状）
 

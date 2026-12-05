@@ -29,7 +29,7 @@
 
 | 数据 | 生命周期 | 说明 |
 | --- | --- | --- |
-| 控制面 `x-devbridge-api` token | 进程内，DSH 重启即换 | `lib/index.js` 启动时随机 24 字节 hex，注入页面内存 |
+| 控制面 `x-devbridge-api` token | 进程内首次生成，跨插件重载复用；DSH 重启即换 | `lib/control-token.js` 随机 24 字节 hex，注入页面内存 |
 | 网关会话签名密钥 | 与 `accessToken` 相同 | 轮换令牌即换密钥，旧 Cookie 立即失效 |
 | 失败计数 Map | 进程内 | 同 IP 失败限流，窗口过期即清 |
 | 环形日志 | 进程内，上限 300 条 | 面板按 `since` 增量拉取，重启即空 |
