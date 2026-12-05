@@ -3,7 +3,7 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-12-05 16:01 核对）
+## 现在到哪了（2026-12-05 16:12 核对）
 
 **最新发布 0.2.1，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
@@ -26,6 +26,12 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.1` 由 `v0.2.1` tag 经 Trusted Pu
   被一次无关的 profile 热更新重新 apply，当前加载工作区的 `0.2.1`。那次重载换了控制面
   令牌，已打开的窗口因此一直「未就绪」；修复见 spec 0007（进程级稳定令牌 + 面板 401 提示）。
   `~/.dsh/devbridge-remote/config.json` 已写 `autoStart: true`（`600`）；
+- **远端首屏慢已修复（spec 0008 已归档）**：网关新增 brotli 重压缩（在线 q10、预热 q11）
+  + 磁盘缓存 + hashed 资源 `immutable` + 启动预热，经插件热重载与隧道 host 重启后已上远端。
+  实测首屏 wire 4.76 MB → **2.89 MB**，headless Chrome 冷加载（清缓存、62 请求）
+  导航到 load 结束 **1.6 s**；同口径隧道下行约 2 MB/s——注意这与 12-05 上午测到的
+  122 KB/s 硬上限不一致，重启隧道后限速未再复现，早前慢里至少有一部分是中继侧状态问题，
+  不能全算在首屏体积上；
 - 0.2.0 的失败限流 `10 → 100`、面板「重置失败计数」（spec 0004）与自启动开关持久化
   （spec 0005）已发布，spec 仍待重启逐项验收；
 - 0.1.x 历史：0001 端口自动对账、0002 旧会话 Cookie 刷新、0003 DNS rebinding 修复均已归档实测；
@@ -60,7 +66,6 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.1` 由 `v0.2.1` tag 经 Trusted Pu
 8. **spec 0006 待重启复验自愈链路**：0.2.1 已发布「清理父进程为 1 的残留 host →
    重试一次 → 仍占用则 `tunnel-busy`」；本机 12-03 14:42 手工结束孤儿后自愈拿到 URL，
    新代码需重启 DSH 后跑一次真实占用场景再归档。
-
 9. **spec 0007 待重启验收**：控制面令牌已改为进程内稳定、面板区分 401；重启 DSH 后确认
    席位在线，再触发一次无关的 profile 热更新（插件重新 apply），不刷新页面确认席位仍在线。
 

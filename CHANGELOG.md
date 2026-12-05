@@ -5,6 +5,16 @@
 
 ## 未发布
 
+### 变更
+
+- **远端首屏传输优化**：网关把上游 DSH 的 gzip 响应重压成 brotli（q10）并缓存到
+  `~/.dsh/devbridge-remote/cache/`，带内容哈希的构建产物（`/assets/*-<hash>.*`）改发
+  `public, max-age=31536000, immutable`，启动后后台预热首屏大包。实测首屏 wire 从
+  4.76 MB 降到约 2.89 MB（插件包 1.65→0.94 MB、1.91→1.13 MB，`index` 370→276 KB，
+  `/api/session/list` 593→361 KB），远端 headless 冷加载（清缓存、62 请求）导航到 load
+  结束约 1.6 s。不支持 `br` 的客户端、WebSocket 行为不变（GET 之外只额外压缩 JSON
+  响应）；压缩失败自动回退原样。
+
 ### 修复
 
 - **插件被热更新重载后，侧边栏不再永久「未就绪」**：控制面 `x-devbridge-api` 令牌改为

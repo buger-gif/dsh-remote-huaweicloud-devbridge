@@ -8,7 +8,8 @@
  * 插件本身不监听公网端口；所有对外流量都走 DevBridge 的出站连接。
  * 控制面走 DSH 同源前缀 /plugins/devbridge-remote，另有独立控制页兜底。
  */
-import { resolveConfig, statePath as stateFilePath } from "./config.js";
+import { resolveConfig, stateDir, statePath as stateFilePath } from "./config.js";
+import { Optimizer } from "./optimize.js";
 import { controlToken } from "./control-token.js";
 import { discoverLaunchToken, tokenFromUrl } from "./launch-token.js";
 import { State } from "./state.js";
@@ -182,6 +183,9 @@ export function apply(ctx, cordisConfig = {}) {
     gate = new Gate({
       config, accessToken, logger: log, webPort,
       launchToken: () => refreshLaunch().token,
+      // 隧道下行受中继限制（实测 0.1–2 MB/s 波动），把上游 gzip 重压成 brotli
+      // 并缓存，首屏 4.76 MB 可降到约 2.9 MB；缓存目录与 state.json 同级，700/600。
+      optimizer: new Optimizer({ dir: `${stateDir()}/cache`, logger: log }),
     });
     tunnel = new TunnelManager({ config, state, logger: log });
     control = new Control({

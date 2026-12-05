@@ -17,6 +17,8 @@
 import http from "node:http";
 import net from "node:net";
 import crypto from "node:crypto";
+import zlib from "node:zlib";
+import { Optimizer, MAX_BUFFER_BYTES, preloadTargets } from "./optimize.js";
 
 export const COOKIE_NAME = "dbr_session";
 export const LOGIN_PATH = "/__devbridge__/login";
@@ -183,8 +185,9 @@ export class Gate {
    * @param {number} o.webPort 上游 DSH Web 端口
    * @param {function} [o.launchToken] () => string，读取 ~/.dsh/web-token
    * @param {function} [o.now] () => number，便于自测
+   * @param {Optimizer} [o.optimizer] 传输优化（brotli 重压缩 + 长缓存）
    */
-  constructor({ config, accessToken, logger, webPort = 3080, launchToken = () => "", now = () => Date.now() } = {}) {
+  constructor({ config, accessToken, logger, webPort = 3080, launchToken = () => "", now = () => Date.now(), optimizer = null } = {}) {
     this.config = config;
     this.accessToken = accessToken;
     this.log = logger;
@@ -202,6 +205,7 @@ export class Gate {
     this.dshCookiesAt = 0;
     this.dshCookieMissAt = 0;
     this.dshCookieRefresh = null;
+    this.optimizer = optimizer;
   }
 
   setWebPort(port) {
@@ -437,8 +441,7 @@ export class Gate {
         headers["set-cookie"] = headers["set-cookie"].map((c) =>
           /samesite=/i.test(c) ? c : `${c}; SameSite=Lax`);
       }
-      res.writeHead(up.statusCode || 502, headers);
-      up.pipe(res);
+      this.#relay(req, res, up, headers);
     });
     upstream.on("error", (e) => {
       this.log.warn("上游代理失败:", e.message);
@@ -448,6 +451,121 @@ export class Gate {
     upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
     req.pipe(upstream);
     res.on("close", () => { if (!upstream.destroyed) upstream.destroy(); });
+  }
+
+
+  /**
+   * 把上游响应交给客户端：默认原样流式透传；能压的文本资源缓冲后重压成
+   * brotli（见 `lib/optimize.js`），压缩失败或超限时回退原样，绝不弄坏页面。
+   */
+  #relay(req, res, up, headers) {
+    const status = up.statusCode || 502;
+    const plan = this.optimizer
+      ? this.optimizer.plan(req, status, headers, req.url)
+      : { mode: "pass", immutable: false };
+    // 带内容哈希的构建产物可以永久缓存；文件名变了 URL 就变，不会读到旧内容。
+    if (plan.immutable) headers["cache-control"] = "public, max-age=31536000, immutable";
+
+    if (plan.mode !== "br") {
+      res.writeHead(status, headers);
+      up.pipe(res);
+      return;
+    }
+
+    const chunks = [];
+    let size = 0;
+    let overflow = false;
+    const fallbackToStream = () => {
+      overflow = true;
+      if (res.destroyed || res.headersSent) return;
+      res.writeHead(status, headers);
+      for (const chunk of chunks) res.write(chunk);
+      chunks.length = 0;
+      up.pipe(res);
+    };
+
+    up.on("data", (chunk) => {
+      if (overflow || res.destroyed) return;
+      size += chunk.length;
+      if (size > MAX_BUFFER_BYTES) return void fallbackToStream();
+      chunks.push(chunk);
+    });
+    up.on("error", (e) => {
+      this.log.debug("上游响应中断:", e.message);
+      if (!res.headersSent) send(res, 502, { error: "上游响应中断" }, { "content-type": "application/json; charset=utf-8" });
+      else res.destroy();
+    });
+    up.on("end", () => {
+      if (overflow || res.destroyed) return;
+      const raw = Buffer.concat(chunks);
+      chunks.length = 0;
+      void this.#encodeAndSend(req, res, status, headers, raw);
+    });
+  }
+
+  /** 压缩并回写；任何异常都退化成「原样返回已缓冲内容」。 */
+  async #encodeAndSend(req, res, status, headers, raw) {
+    try {
+      const out = await this.optimizer.encodeBuffered({ url: req.url, headers, raw });
+      if (res.destroyed) return;
+      const reply = { ...headers };
+      delete reply["content-length"];
+      delete reply["transfer-encoding"];
+      reply["content-encoding"] = "br";
+      reply["content-length"] = out.body.length;
+      reply["vary"] = reply["vary"] ? `${reply["vary"]}, accept-encoding` : "accept-encoding";
+      reply["x-devbridge-cache"] = out.hit ? "hit" : "miss";
+      res.writeHead(status, reply);
+      res.end(out.body);
+    } catch (e) {
+      this.log.warn("brotli 压缩失败，回退原样:", e.message);
+      if (res.destroyed || res.headersSent) return;
+      res.writeHead(status, headers);
+      res.end(raw);
+    }
+  }
+
+  /**
+   * 启动预热：用 DSH 会话 Cookie 取一次首页，把预加载的大包先压好。
+   * 只做一次、失败只记 debug，不影响启动，也不阻塞首访。
+   */
+  async #prewarm() {
+    const opt = this.optimizer;
+    if (!opt) return;
+    const cookies = await this.#ensureDshCookies();
+    if (!cookies.length) return;
+    const page = await this.#fetchUpstream("/");
+    if (!page || page.status !== 200) return;
+    // 上游对 HTML 也开 gzip，不先解压会把压缩字节当 UTF-8 解析，抽不到任何目标。
+    const encoding = String(page.headers?.["content-encoding"] || "").toLowerCase();
+    const html = encoding.includes("gzip") ? zlib.gunzipSync(page.body) : page.body;
+    const targets = preloadTargets(html.toString("utf8"));
+    for (const target of targets) await opt.prefetch(target, (p) => this.#fetchUpstream(p));
+    this.log.info(`已预热 ${targets.length} 个首屏资源`);
+  }
+
+  /** 网关自己向上游取资源（预热用），只走 loopback。 */
+  #fetchUpstream(path) {
+    return new Promise((resolve) => {
+      const headers = { host: this.authority, accept: "*/*", "accept-encoding": "gzip" };
+      if (this.dshCookies.length) headers.cookie = this.dshCookies.map((c) => `${c.name}=${c.value}`).join("; ");
+      const req = http.request({
+        host: this.config.webHost || "127.0.0.1",
+        port: this.webPort,
+        method: "GET",
+        path,
+        headers,
+        timeout: 20000,
+      }, (res) => {
+        const chunks = [];
+        res.on("data", (c) => chunks.push(c));
+        res.on("end", () => resolve({ status: res.statusCode || 0, headers: res.headers, body: Buffer.concat(chunks) }));
+        res.on("error", () => resolve(null));
+      });
+      req.on("timeout", () => { req.destroy(); resolve(null); });
+      req.on("error", () => resolve(null));
+      req.end();
+    });
   }
 
   async #upgrade(req, client, head) {
@@ -538,6 +656,9 @@ export class Gate {
     this.running = true;
     const addr = this.server.address();
     this.log.info(`鉴权网关已监听 ${this.config.gateHost}:${addr?.port || this.config.gatePort} → ${this.authority}`);
+    if (this.optimizer) {
+      this.#prewarm().catch((e) => this.log.debug("首屏预热失败:", e.message));
+    }
     return { ok: true, port: addr?.port || this.config.gatePort };
   }
 
@@ -566,6 +687,7 @@ export class Gate {
       stats: { ...this.stats },
       fails: this.failStats(),
       launchExchange: { ...this.launchExchange },
+      optimizer: this.optimizer ? { ...this.optimizer.stats } : null,
     };
   }
 }
