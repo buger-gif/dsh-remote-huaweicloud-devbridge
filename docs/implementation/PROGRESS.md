@@ -32,6 +32,12 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.2` 由 `v0.2.2` tag 经 Trusted Pu
   导航到 load 结束 **1.6 s**；同口径隧道下行约 2 MB/s——注意这与 12-05 上午测到的
   122 KB/s 硬上限不一致，重启隧道后限速未再复现，早前慢里至少有一部分是中继侧状态问题，
   不能全算在首屏体积上；
+- **动态 JSON 快压 + 预热重试（spec 0009，未发布）**：`/api/session/list` 改 br q6
+  且不写缓存，网关 TTFB 1.87 s → 0.56–0.90 s，经隧道 2.11 s → 约 1.3–1.6 s；
+  首屏预热失败最多重试 3 轮。103 Early Hints 本地可用，但实测 DevBridge 中继不透传
+  1xx、会把 HTML 导航吞成空 200，已默认关闭（`DSH_DEVBRIDGE_EARLY_HINTS=1` 才开）。
+  81 用例 + 静态门禁全绿。剩余可做的：Service Worker 离线首屏、HTML
+  stale-while-revalidate，收益各约 0.3–0.6 s，未动手；
 - 0.2.0 的失败限流 `10 → 100`、面板「重置失败计数」（spec 0004）与自启动开关持久化
   （spec 0005）已发布，spec 仍待重启逐项验收；
 - 0.1.x 历史：0001 端口自动对账、0002 旧会话 Cookie 刷新、0003 DNS rebinding 修复均已归档实测；

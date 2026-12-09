@@ -50,7 +50,13 @@ test("纯函数：decide 只在敢压的时候返回 br", () => {
   assert.equal(decide({ ...base, requestHeaders: { "accept-encoding": "gzip" } }).mode, "pass");
   assert.equal(decide({ ...base, status: 304 }).mode, "pass");
   assert.equal(decide({ ...base, method: "HEAD" }).mode, "pass");
-  assert.equal(decide({ ...base, method: "POST", responseHeaders: { "content-type": "application/json" } }).mode, "br");
+  const json = decide({ ...base, method: "POST", responseHeaders: { "content-type": "application/json" } });
+  assert.equal(json.mode, "br");
+  // 动态 JSON 用 q6 快压、不进缓存：q10 在 5 MB 的 session/list 上要 1 s。
+  assert.equal(json.quality, 6);
+  assert.equal(json.cache, false);
+  assert.equal(ok.quality, 10);
+  assert.equal(ok.cache, true);
   assert.equal(decide({ ...base, method: "POST" }).mode, "pass");
   assert.equal(decide({ ...base, requestHeaders: { "accept-encoding": "br", range: "bytes=0-9" } }).mode, "pass");
   assert.equal(decide({
@@ -117,6 +123,20 @@ test("Optimizer：gzip 解压后重压成 brotli，二次命中缓存", async ()
   assert.equal(second.hit, true);
   assert.equal(Buffer.compare(first.body, second.body), 0);
   assert.equal(opt.stats.compressions, 1);
+});
+
+test("Optimizer：cache:false 时不读写缓存，只压一次", async () => {
+  const dir = tmpDir();
+  const opt = new Optimizer({ dir });
+  const headers = { "content-type": "application/json" };
+  const raw = Buffer.from(JSON.stringify({ a: 1, b: "x".repeat(500) }));
+  const first = await opt.encodeBuffered({ url: "/api/session/list", headers, raw, quality: 6, cache: false });
+  const second = await opt.encodeBuffered({ url: "/api/session/list", headers, raw, quality: 6, cache: false });
+  assert.equal(first.hit, false);
+  assert.equal(second.hit, false);
+  assert.equal(opt.stats.hits, 0);
+  assert.equal(opt.stats.compressions, 2);
+  assert.equal(fs.readdirSync(dir).filter((n) => n.endsWith(".br")).length, 0);
 });
 
 test("Optimizer：内容变化换键，不会返回旧内容", async () => {

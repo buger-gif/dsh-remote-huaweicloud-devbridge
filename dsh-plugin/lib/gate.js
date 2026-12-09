@@ -198,6 +198,8 @@ export class Gate {
     this.running = false;
     this.sockets = new Set();
     this.fails = new Map();
+    /** 上一次预热拿到的首屏资源，用 103 Early Hints 提前把下载打出去。 */
+    this.hintLinks = [];
     this.stats = { requests: 0, denied: 0, upgrades: 0, exchanges: 0 };
     this.launchExchange = { ok: false, at: 0, error: "not attempted" };
     // 内存里的 DSH 会话 Cookie；重启后由 launch token 重新兑换，绝不落盘或写日志。
@@ -427,6 +429,11 @@ export class Gate {
   }
 
   #proxy(req, res, dshCookies = []) {
+    // 2026-12-09 实测：DevBridge 中继不透传 1xx（103 Early Hints），
+    // 浏览器带 `Accept: text/html` 访问时最终响应被吞成空 200（content-length: 0），
+    // 远端整站打不开；不带 Accept 的请求则正常。中继修好前先别发 103，
+    // 否则预热优化会把远控入口整站打黑。见 spec 0009。
+    if (process.env.DSH_DEVBRIDGE_EARLY_HINTS === "1") this.#earlyHints(req, res);
     const upstream = http.request({
       host: this.config.webHost || "127.0.0.1",
       port: this.webPort,
@@ -499,14 +506,16 @@ export class Gate {
       if (overflow || res.destroyed) return;
       const raw = Buffer.concat(chunks);
       chunks.length = 0;
-      void this.#encodeAndSend(req, res, status, headers, raw);
+      void this.#encodeAndSend(req, res, status, headers, raw, plan);
     });
   }
 
   /** 压缩并回写；任何异常都退化成「原样返回已缓冲内容」。 */
-  async #encodeAndSend(req, res, status, headers, raw) {
+  async #encodeAndSend(req, res, status, headers, raw, plan = {}) {
     try {
-      const out = await this.optimizer.encodeBuffered({ url: req.url, headers, raw });
+      const out = await this.optimizer.encodeBuffered({
+        url: req.url, headers, raw, quality: plan.quality, cache: plan.cache !== false,
+      });
       if (res.destroyed) return;
       const reply = { ...headers };
       delete reply["content-length"];
@@ -526,22 +535,55 @@ export class Gate {
   }
 
   /**
-   * 启动预热：用 DSH 会话 Cookie 取一次首页，把预加载的大包先压好。
-   * 只做一次、失败只记 debug，不影响启动，也不阻塞首访。
+   * 对 HTML 导航先回 103，让浏览器不等首页 body 就去下插件包/样式。
+   * 链接来自上一次预热读到的首页，最坏情况是白下一次已失效的请求。
+   * 默认关闭：DevBridge 中继不透传 1xx，见 `#proxy` 顶部注释。
+   */
+  #earlyHints(req, res) {
+    if (req.method !== "GET" || !this.hintLinks.length) return;
+    if (!String(req.headers?.accept || "").includes("text/html")) return;
+    if (typeof res.writeEarlyHints !== "function") return;
+    try {
+      res.writeEarlyHints({
+        link: this.hintLinks.map((u) => `<${u}>; rel=preload; as=${/\.css$/.test(u) ? "style" : "script"}`),
+      });
+    } catch (e) {
+      this.log.debug("发送 Early Hints 失败:", e.message);
+    }
+  }
+
+  /**
+   * 预热首屏资源。DSH 重启后前几秒可能还没把插件包构建好、或 HTML 里还是旧
+   * 的 rev，所以失败/没抽到目标时重试几轮，别让远端第一次访问付在线压缩的
+   * 一两秒。只影响缓存，不阻塞启动；最终失败只记 info/debug。
    */
   async #prewarm() {
     const opt = this.optimizer;
     if (!opt) return;
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const targets = await this.#prewarmTargets();
+      if (targets && targets.length) {
+        let warmed = 0;
+        for (const target of targets) {
+          if (await opt.prefetch(target, (p) => this.#fetchUpstream(p))) warmed += 1;
+        }
+        this.hintLinks = targets.filter((t) => t.includes("/plugins/??") || /\.(?:js|mjs|css)(?:[?&#]|$)/.test(t)).slice(0, 6);
+        this.log.info(`已预热 ${warmed}/${targets.length} 个首屏资源`);
+        if (warmed === targets.length) return;
+      }
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+
+  async #prewarmTargets() {
     const cookies = await this.#ensureDshCookies();
-    if (!cookies.length) return;
+    if (!cookies.length) return null;
     const page = await this.#fetchUpstream("/");
-    if (!page || page.status !== 200) return;
+    if (!page || page.status !== 200) return null;
     // 上游对 HTML 也开 gzip，不先解压会把压缩字节当 UTF-8 解析，抽不到任何目标。
     const encoding = String(page.headers?.["content-encoding"] || "").toLowerCase();
     const html = encoding.includes("gzip") ? zlib.gunzipSync(page.body) : page.body;
-    const targets = preloadTargets(html.toString("utf8"));
-    for (const target of targets) await opt.prefetch(target, (p) => this.#fetchUpstream(p));
-    this.log.info(`已预热 ${targets.length} 个首屏资源`);
+    return preloadTargets(html.toString("utf8"));
   }
 
   /** 网关自己向上游取资源（预热用），只走 loopback。 */

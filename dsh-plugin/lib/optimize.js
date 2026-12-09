@@ -34,6 +34,12 @@ const DISK_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const BROTLI_QUALITY = 10;
 /** 预热在后台跑，不占首屏时间，用 q11 再抠 1.5%。 */
 const PREWARM_QUALITY = 11;
+/**
+ * JSON 是每次内容都变的动态响应，缓存永远命不中；q10 在 5 MB 的
+ * `/api/session/list` 上要 1 s 压缩时间且全部记在首字延迟上（实测 TTFB
+ * 870 ms → 1870 ms）。q6 只要 31 ms、体积大 7%，净省约 1 s。
+ */
+const JSON_QUALITY = 6;
 
 const HASHED_ASSET = /^\/assets\/(?:[^/]+\/)*[^/]+-[A-Za-z0-9_-]{8,}\.(?:js|mjs|css|woff2?|ttf|otf|svg|png|jpe?g|webp|avif|ico)$/;
 
@@ -76,6 +82,8 @@ export function decide({ method, status, requestHeaders, responseHeaders, url })
   // text/plain 之类可能有流式接口，不能拦。
   const isJson = /^application\/(?:json|manifest\+json)/.test(String(type).split(";")[0].trim().toLowerCase());
   if (m !== "GET" && !isJson) return { mode: "pass", immutable, reason: "method" };
+  // JSON 每次内容几乎都变，按内容寻址缓存只会白写盘；改用低质量快压。
+  const fast = isJson;
   const cacheControl = String(res["cache-control"] || "");
   if (/\bno-transform\b/i.test(cacheControl)) return { mode: "pass", immutable, reason: "no-transform" };
   if (requestHeaders?.range) return { mode: "pass", immutable, reason: "range" };
@@ -85,7 +93,13 @@ export function decide({ method, status, requestHeaders, responseHeaders, url })
   }
   const length = Number(res["content-length"] || 0);
   if (Number.isFinite(length) && length > MAX_BUFFER_BYTES) return { mode: "pass", immutable, reason: "too-large" };
-  return { mode: "br", immutable, reason: "" };
+  return {
+    mode: "br",
+    immutable,
+    reason: "",
+    quality: fast ? JSON_QUALITY : BROTLI_QUALITY,
+    cache: !fast,
+  };
 }
 
 /** 从首页 HTML 里抽出值得预压的本地资源路径（`./assets/…`、`plugins/??…`）。 */
@@ -153,32 +167,34 @@ export class Optimizer {
    * 键按**解码后**的内容算：上游 gzip 是流式压出来的，同样的内容每次的
    * 线上字节可能不同，按线上字节做键会让缓存永远命不中。
    */
-  async encodeBuffered({ url, headers, raw, quality = BROTLI_QUALITY }) {
+  async encodeBuffered({ url, headers, raw, quality = BROTLI_QUALITY, cache = true }) {
     const plain = await this.#decode(raw, headers);
     const key = this.key(url, headers, plain);
-    const cached = this.#memoryGet(key) || await this.#diskGet(key);
+    const cached = cache ? this.#memoryGet(key) || await this.#diskGet(key) : null;
     if (cached) {
       this.stats.hits += 1;
       return { body: cached, hit: true, key };
     }
-    const shared = this.inflight.get(key);
+    const shared = cache ? this.inflight.get(key) : null;
     if (shared) return { body: await shared, hit: true, key };
     const job = (async () => {
       const body = await brotliCompress(plain, brotliOptions(headers?.["content-type"], quality));
       this.stats.compressions += 1;
       this.stats.bytesIn += plain.length;
       this.stats.bytesOut += body.length;
-      this.#memorySet(key, body);
-      if (this.dir) await this.#diskSet(key, body);
+      if (cache) {
+        this.#memorySet(key, body);
+        if (this.dir) await this.#diskSet(key, body);
+      }
       return body;
     })();
-    this.inflight.set(key, job);
+    if (cache) this.inflight.set(key, job);
     try {
       const body = await job;
       this.stats.misses += 1;
       return { body, hit: false, key };
     } finally {
-      this.inflight.delete(key);
+      if (cache) this.inflight.delete(key);
     }
   }
 

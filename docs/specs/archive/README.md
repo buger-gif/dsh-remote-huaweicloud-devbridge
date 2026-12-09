@@ -9,3 +9,4 @@
 | 0002 | DSH 会话 Cookie 自动刷新 | 0.1.3 | 网关内存缓存 launch token 兑换结果，已鉴权 HTTP/WS 转发前注入上游；DSH 重启后无需重新扫码。 |
 | 0003 | 控制面 Host 校验收紧 | 0.1.4 | Host 只接受精确 `127.0.0.1` / `localhost` / `::1`；发布版实测 `127.0.0.1.evil.com` 等伪造 Host 均 403。 |
 | 0008 | 隧道传输优化：brotli 重压缩、静态资源长缓存、首页预热 | 0.2.2 | 网关把 gzip 重压成 br（q10）+ 磁盘缓存 + 启动预热，hashed 资源改 `immutable`；远端冷加载 4.76 MB → 2.89 MB、实测 1.6 s。 |
+| 0009 | 动态 JSON 快压与首屏 Early Hints | 0.2.3 | 动态 JSON 改 br q6 且不缓存、预热失败重试 3 轮；103 Early Hints 因中继不透传 1xx 默认关闭。 |

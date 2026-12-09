@@ -160,3 +160,40 @@ test("启动预热会把首屏资源先压进缓存", async () => {
     await prewarm.stop();
   }
 });
+
+test("HTML 导航先回 103 Early Hints，带上预热到的首屏资源", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-hints-"));
+  const hints = new Gate({
+    config: {
+      webHost: "127.0.0.1", gateHost: "127.0.0.1", gatePort: 0,
+      failWindowMs: 60000, maxFails: 10, sessionTtlMinutes: 60,
+    },
+    accessToken: TOKEN,
+    logger: silent,
+    webPort: upstream.address().port,
+    launchToken: () => "LaunchTokenForUnitTest",
+    optimizer: new Optimizer({ dir }),
+  });
+  try {
+    // 103 默认关闭（DevBridge 中继会吞掉 1xx 后的最终响应体），测试里显式打开。
+    process.env.DSH_DEVBRIDGE_EARLY_HINTS = "1";
+    const { port } = await hints.start();
+    const origin = `http://127.0.0.1:${port}`;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && hints.hintLinks.length === 0) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(hints.hintLinks.length > 0, "预热后应有首屏链接");
+    const info = await new Promise((resolve, reject) => {
+      const req = http.get(`${origin}/`, { headers: { accept: "text/html", cookie: cookie() } }, (res) => res.resume());
+      req.on("information", (i) => { req.destroy(); resolve(i); });
+      req.on("error", (e) => { if (e.code !== "ECONNRESET") reject(e); });
+      setTimeout(() => reject(new Error("没收到 103")), 3000).unref();
+    });
+    assert.equal(info.statusCode, 103);
+    assert.match(info.headers.link || "", /app-abcdef12\.js>; rel=preload; as=script/);
+  } finally {
+    delete process.env.DSH_DEVBRIDGE_EARLY_HINTS;
+    await hints.stop();
+  }
+});
