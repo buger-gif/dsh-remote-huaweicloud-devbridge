@@ -10,3 +10,4 @@
 | 0003 | 控制面 Host 校验收紧 | 0.1.4 | Host 只接受精确 `127.0.0.1` / `localhost` / `::1`；发布版实测 `127.0.0.1.evil.com` 等伪造 Host 均 403。 |
 | 0008 | 隧道传输优化：brotli 重压缩、静态资源长缓存、首页预热 | 0.2.2 | 网关把 gzip 重压成 br（q10）+ 磁盘缓存 + 启动预热，hashed 资源改 `immutable`；远端冷加载 4.76 MB → 2.89 MB、实测 1.6 s。 |
 | 0009 | 动态 JSON 快压与首屏 Early Hints | 0.2.3 | 动态 JSON 改 br q6 且不缓存、预热失败重试 3 轮；103 Early Hints 因中继不透传 1xx 默认关闭。 |
+| 0010 | 适配 DSH 0.3：从 `webserver/entry-url` 事件获取启动令牌 | 0.3.0 | DSH 0.3 桌面端不再提供进程内 launchToken，改为监听 / 主动请求入口事件拿带 token 的 URL；真机兑换与 83 用例通过。 |

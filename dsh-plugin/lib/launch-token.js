@@ -6,8 +6,10 @@
  * 拿它去换会话会静默 401。因此按可靠性依次尝试：
  *
  *   1. 用户在面板里粘贴的启动链接 / DSH_WEB_URL 环境变量（人工兜底，最可靠）
- *   2. 进程内服务：connection / webServer 的 authenticatedUrl() 或 launchToken
- *   3. ~/.dsh/web-token（可能是旧值，仅作最后尝试）
+ *   2. DSH 0.3 的 `webserver/entry-url` 事件（auth 插件会在 entries 里 push
+ *      `{ label: "dsh web", url: authenticatedUrl }`，URL 带当前进程的 token）
+ *   3. 进程内服务：connection / webServer 的 authenticatedUrl() 或 launchToken
+ *   4. ~/.dsh/web-token（可能是旧值，仅作最后尝试）
  *
  * 只依赖 Node 内置模块，可离线自测。
  */
@@ -33,10 +35,25 @@ export function tokenFromUrl(value) {
   }
 }
 
-export function discoverLaunchToken({ ctx = null, webCtx = null, webPort = 3080, env = process.env, state = null } = {}) {
+/**
+ * 从 `webserver/entry-url` 事件的 entries 里取 DSH Web 入口 URL。
+ * DSH 0.3 只在事件里交带 token 的 URL，不再把 token 挂到服务对象上。
+ */
+export function entryUrlFromEntries(entries) {
+  if (!Array.isArray(entries)) return "";
+  for (const entry of entries) {
+    if (entry && typeof entry.url === "string" && tokenFromUrl(entry.url)) return entry.url;
+  }
+  return "";
+}
+
+export function discoverLaunchToken({ ctx = null, webCtx = null, webPort = 3080, env = process.env, state = null, entryUrl = "" } = {}) {
   const manual = (state && state.get("launchUrl", "")) || env.DSH_WEB_URL || "";
   const fromManual = tokenFromUrl(manual);
   if (fromManual) return { token: fromManual, source: "manual" };
+
+  const fromEvent = tokenFromUrl(entryUrl);
+  if (fromEvent) return { token: fromEvent, source: "event:webserver/entry-url" };
 
   const get = (name) => {
     for (const c of [ctx, webCtx]) {

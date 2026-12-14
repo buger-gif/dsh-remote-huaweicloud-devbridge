@@ -20,7 +20,7 @@ dsh-plugin/
 │  ├─ gate.js                 # 鉴权反向代理（HTTP + WebSocket）
 │  ├─ tunnel.js               # devbridge CLI 适配、host 常驻与重连看护
 │  ├─ control.js              # /api/* 同源接口
-│  ├─ launch-token.js         # 找 DSH 启动令牌（进程内服务 / 手工粘贴 / 落盘兜底）
+│  ├─ launch-token.js         # 找 DSH 启动令牌（0.3 入口事件 / 进程内服务 / 手工粘贴 / 落盘兜底）
 │  ├─ state.js                # state.json（0600，临时文件 + rename）
 │  ├─ qrcode.js               # 纯标准库二维码生成
 │  ├─ page.js                 # 独立控制页（内联面板，不依赖客户端注入）
@@ -82,7 +82,7 @@ npm 公开包的 `postinstall` 会用华为云官方命令自动装好 CLI（pnp
 | 保存并重新兑换 | 粘贴 DSH 启动链接（含 `token=`），重新发现令牌并兑换 DSH 会话 Cookie |
 | 停止 / 重启 / 忘记隧道 | 停 host、按需重建；「忘记」会清掉持久化的隧道 ID |
 | 改配置 | 写回 `~/.dsh/devbridge-remote/config.json`（`600`）；`autoStart` 勾选即保存、立即回显，下次 DSH 启动生效；网关端口与 CLI 路径需重启 DSH，隧道参数需重建隧道 |
-| 粘贴 DSH 启动链接 | DSH 桌面端常把启动令牌只放内存；扫码后若主界面报 `authentication required`，把 `dsh web` 打印的完整链接粘进「DSH 会话兑换」保存一次，网关即可在服务端换到 DSH 会话 Cookie |
+| 粘贴 DSH 启动链接 | DSH 桌面端常把启动令牌只放内存；DSH 0.3 起插件会监听 `webserver/entry-url`，并在启动 / 热重载时主动请求一次带 `token=` 的入口 URL，通常无需手工粘贴。若仍报 `authentication required`，把 `dsh web` 打印的完整链接粘进「DSH 会话兑换」保存一次，网关即可在服务端换到 DSH 会话 Cookie |
 
 不依赖客户端注入时，可直接打开独立控制页 `http://127.0.0.1:3080/plugins/devbridge-remote/`。
 
@@ -127,7 +127,7 @@ DSH 重启才换；页面里的旧令牌失效时面板会提示刷新页面或�
 | 侧边栏「未就绪」或「需重启 DSH」，但隧道进程还在 | 插件被 profile 热更新重新 apply 过，页面里的控制面令牌过期；隧道不受影响。刷新页面，桌面端仍不行就重启 DSH，或直接开独立控制页 |
 | `tunnel-busy` | 隧道被另一个 `devbridge host` 占用：插件会先清理父进程已退出的残留并重试一次；仍占用时执行 `ps ax \| grep "devbridge host"` 结束占用进程，再点「重启远控」 |
 | host 已启动但无 URL | 看面板日志的中继连通性提示；必要时点「忘记隧道」重建 |
-| 扫码后 DSH 主界面报 `authentication required` | 0.1.3 起网关会自动刷新 DSH 会话 Cookie，通常刷新页面即可；仍失败说明启动令牌过期，把 `dsh web` 打印的完整链接粘进面板「DSH 会话兑换」保存一次，重新扫码 |
+| 扫码后 DSH 主界面报 `authentication required` | 0.1.3 起网关会自动刷新 DSH 会话 Cookie；本修复版起还会监听 `webserver/entry-url` 并主动请求一次入口 URL，通常刷新或重载插件即可。仍失败说明启动令牌过期，把 `dsh web` 打印的完整链接粘进面板「DSH 会话兑换」保存一次，重新扫码 |
 | 远端页面显示「尝试过多，请稍后再试」 | 网关失败计数达上限（默认 100 次 / 10 分钟）。在本机面板点「重置失败计数」立即解除，或等窗口过期；隧道后所有设备共用一个计数桶 |
 
 先跑 `npm run doctor`，它会按上表逐项给出「就绪 / 警告 / 阻塞」；

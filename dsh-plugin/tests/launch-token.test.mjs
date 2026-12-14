@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { tokenFromUrl, discoverLaunchToken } from "../lib/launch-token.js";
+import { tokenFromUrl, discoverLaunchToken, entryUrlFromEntries } from "../lib/launch-token.js";
 import { Control } from "../lib/control.js";
 import { State } from "../lib/state.js";
 import { Log } from "../lib/log.js";
@@ -54,6 +54,39 @@ test("发现顺序：手动覆盖 > 进程内服务 > 文件 > none", () => {
   const empty = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-launch-empty-"));
   const none = discoverLaunchToken({ ctx: null, webPort: 3080, env: { ...env, DSH_HOME: empty } });
   assert.deepEqual(none, { token: "", source: "none" });
+});
+
+test("DSH 0.3 入口事件：entryUrl 在手动之后、服务之前，并能从 entries 提取", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "dbr-launch-event-"));
+  const env = { ...process.env, DSH_HOME: home, HOME: home };
+  const event = "http://127.0.0.1:59219/?token=EVENT_TOKEN_0123456789";
+
+  const fromEvent = discoverLaunchToken({ entryUrl: event, env });
+  assert.equal(fromEvent.token, "EVENT_TOKEN_0123456789");
+  assert.equal(fromEvent.source, "event:webserver/entry-url");
+
+  const services = {
+    connection: {
+      authenticatedUrl: (base) => `${base}?token=SERVICE_TOKEN_0123456789`,
+    },
+  };
+  const fromEventOverService = discoverLaunchToken({ ctx: ctxWith(services), entryUrl: event, env });
+  assert.equal(fromEventOverService.token, "EVENT_TOKEN_0123456789");
+  assert.equal(fromEventOverService.source, "event:webserver/entry-url");
+
+  const state = new State({ file: path.join(home, "state.json"), logger: silent });
+  state.load();
+  state.patch({ launchUrl: "http://127.0.0.1:59219/?token=MANUAL_TOKEN_0123456789" });
+  const fromManual = discoverLaunchToken({ ctx: ctxWith(services), entryUrl: event, env, state });
+  assert.equal(fromManual.token, "MANUAL_TOKEN_0123456789");
+  assert.equal(fromManual.source, "manual");
+
+  assert.equal(entryUrlFromEntries([
+    { label: "other", url: "http://127.0.0.1:59219/" },
+    { label: "dsh web", url: event },
+  ]), event);
+  assert.equal(entryUrlFromEntries(null), "");
+  assert.equal(entryUrlFromEntries([{ label: "dsh web", url: "http://127.0.0.1:59219/" }]), "");
 });
 
 test("Control：粘贴启动链接写回 state，状态里带令牌来源与兑换结果", async () => {

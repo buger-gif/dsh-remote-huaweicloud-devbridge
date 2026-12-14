@@ -1,7 +1,7 @@
 # 架构
 
-> 本文解释系统**为什么长这样**。路由 / 配置 / 状态的确切形状在 `docs/specs/contracts/`，
-> 改架构的人负责就地更新本文；拍板过的取舍另落 `docs/decisions/`。
+> 本文解释系统**为什么长这样**；路由 / 配置 / 状态的确切形状在 `docs/specs/contracts/`，
+> 改架构的人负责就地更新；拍板过的取舍另落 `docs/decisions/`。
 
 ## 要解决的事
 
@@ -45,7 +45,7 @@ DSH 的 Web 服务只监听 `127.0.0.1`，且对 `/api` 有 Host 信任围栏：
 | `lib/gate.js` | 鉴权反代：登录、Cookie、限流、头部清洗、HTTP/WS 透传、DSH 会话 Cookie 刷新 | 不落盘令牌或 DSH Cookie，不把外部身份头带给上游 |
 | `lib/tunnel.js` | devbridge CLI 适配、预检、建隧道、端口对账、起 host、重连看护、`blocker` 归因 | 不拼隧道域名，不假定 flag 名 |
 | `lib/control.js` | `/api/*` 同源接口、状态汇总、配置写回、扫码链接 | 不把令牌写进日志 |
-| `lib/launch-token.js` | 发现 DSH 启动令牌：人工粘贴 / 进程内服务 / 落盘文件 | 不假定 `web-token` 一定有效 |
+| `lib/launch-token.js` | 发现 DSH 启动令牌：人工粘贴 / `webserver/entry-url` 入口事件 / 进程内服务 / 落盘文件 | 不假定 `web-token` 一定有效 |
 | `lib/state.js` | `state.json`：令牌、隧道 ID / URL / 名、启动链接（`0600`，临时文件 + rename） | 不存会话 Cookie |
 | `lib/qrcode.js` | 纯标准库二维码生成 | 不引第三方库 |
 | `lib/page.js` | 独立控制页：内联 `web/panel.js`，不依赖客户端注入 | 不另起服务 |
@@ -109,10 +109,10 @@ DevBridge 中继终止公网 TLS，看到的是到达网关的明文 HTTP。本�
 `remoteAddress` 恒为回环，所有远端设备共用一个计数桶，按设备分桶仍是待办，
 见 `docs/implementation/PROGRESS.md`。
 
-DSH 启动令牌按可靠性依次发现：人工粘贴的启动链接（`state.launchUrl` / `DSH_WEB_URL`）
-→ 进程内服务的 `launchToken` / `authenticatedUrl()` → `~/.dsh/web-token` 兜底。
-桌面端可能只在进程内持有令牌，落盘文件可能是上一次 `dsh web` 的旧值；
-`POST /api/launch-url` 让用户保存启动链接后重新兑换，拿不到就明确提示，不静默用旧值。
+DSH 启动令牌依次发现：人工粘贴（`state.launchUrl` / `DSH_WEB_URL`）→ 0.3 的
+`webserver/entry-url` 事件（auth 插件 push 带 `token=` 的 URL）→ 进程内服务
+的 `launchToken` / `authenticatedUrl()` → `~/.dsh/web-token` 兜底；web-app 只广播
+一次，插件 boot 时主动再发一次，热重载也能拿到；落盘文件可能是旧值，拿不到就明确提示。
 
 网关还在内存缓存最近一次兑换到的 DSH 会话 Cookie，并在每个已鉴权 HTTP / WebSocket
 请求转发前注入上游，覆盖浏览器里上一次 DSH 进程留下的旧 `dsh-auth-*`。因此 DSH

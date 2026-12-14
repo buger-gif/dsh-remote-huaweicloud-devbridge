@@ -11,7 +11,7 @@
 import { resolveConfig, stateDir, statePath as stateFilePath } from "./config.js";
 import { Optimizer } from "./optimize.js";
 import { controlToken } from "./control-token.js";
-import { discoverLaunchToken, tokenFromUrl } from "./launch-token.js";
+import { discoverLaunchToken, entryUrlFromEntries, tokenFromUrl } from "./launch-token.js";
 import { State } from "./state.js";
 import { Log } from "./log.js";
 import { Gate } from "./gate.js";
@@ -117,6 +117,8 @@ export function apply(ctx, cordisConfig = {}) {
   let disposed = false;
   let bootCtx = null;
   let launchInfo = { token: "", source: "none" };
+  let entryUrl = "";
+  const detachEntryListeners = [];
 
   const getConfig = () => config;
   const getGate = () => gate;
@@ -133,7 +135,7 @@ export function apply(ctx, cordisConfig = {}) {
   };
   // DSH 的启动令牌存在进程内服务上，服务可能晚于插件加载；每次用前重新发现。
   const refreshLaunch = () => {
-    launchInfo = discoverLaunchToken({ ctx, webCtx: bootCtx, webPort, state });
+    launchInfo = discoverLaunchToken({ ctx, webCtx: bootCtx, webPort, state, entryUrl });
     return launchInfo;
   };
 
@@ -178,6 +180,61 @@ export function apply(ctx, cordisConfig = {}) {
     bootCtx = webCtx;
     webPort = detectWebPort(webCtx, config);
     config.webPort = webPort;
+
+    // DSH 0.3 不再把 launch token 挂到服务上，只在 webserver/entry-url 事件里
+    // 交出带 token 的入口 URL。监听器同步执行，等本轮所有监听器跑完再读
+    // entries，才能拿到 auth 插件随后 push 的 `dsh web` 项。
+    const applyEntryUrl = (url, via = "") => {
+      if (!url || entryUrl === url) return;
+      entryUrl = url;
+      refreshLaunch();
+      log.info(`已从 DSH 入口事件捕获启动链接${via ? `（${via}）` : ""}`);
+    };
+    const captureEntryUrl = (_baseUrl, entries) => {
+      if (disposed) return;
+      queueMicrotask(() => {
+        if (!disposed) applyEntryUrl(entryUrlFromEntries(entries));
+      });
+    };
+    // web-app 只在 loader 稳定后广播一次入口 URL；插件热重载会错过那一次。
+    // 这里主动再发一次同一个公开事件，让 auth 插件把带 token 的入口 URL
+    // 同步 push 回来——无需重启 DSH 就能拿到新的启动令牌。
+    const requestEntryUrl = () => {
+      if (entryUrl || disposed) return;
+      const server = webCtx.webServer;
+      const base = typeof server?.getOrigin === "function" ? server.getOrigin() : "";
+      const emit = typeof webCtx.emit === "function"
+        ? webCtx.emit.bind(webCtx)
+        : typeof ctx.emit === "function" ? ctx.emit.bind(ctx) : null;
+      if (!base || !emit) return;
+      const entries = [];
+      try {
+        emit(server, "webserver/entry-url", base, entries);
+      } catch (e) {
+        log.warn("主动请求 DSH 入口链接失败:", e.message);
+        return;
+      }
+      applyEntryUrl(entryUrlFromEntries(entries), "主动请求");
+    };
+    for (const target of [webCtx, ctx]) {
+      try {
+        const off = target.on?.("webserver/entry-url", captureEntryUrl);
+        if (typeof off === "function") detachEntryListeners.push(off);
+      } catch (e) {
+        log.warn("注册 DSH 入口事件失败:", e.message);
+      }
+    }
+    requestEntryUrl();
+    // 用插件自己的 effect 排兜底定时器：webCtx 是长生命周期上下文，
+    // 挂在那里的 effect 会随热重载次数累积。
+    try {
+      ctx.effect(() => {
+        const timer = setTimeout(requestEntryUrl, 500);
+        return () => clearTimeout(timer);
+      });
+    } catch (e) {
+      log.warn("注册 DSH 入口事件兜底失败:", e.message);
+    }
     refreshLaunch();
 
     gate = new Gate({
@@ -239,6 +296,9 @@ export function apply(ctx, cordisConfig = {}) {
   try {
     ctx.effect(() => () => {
       disposed = true;
+      for (const off of detachEntryListeners.splice(0)) {
+        try { off(); } catch { /* noop */ }
+      }
       try { tunnel?.dispose(); } catch { /* noop */ }
       void gate?.stop();
       log.info("插件已卸载");

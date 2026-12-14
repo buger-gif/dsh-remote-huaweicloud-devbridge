@@ -205,3 +205,78 @@ test("宿主装配：注册同源路由、注入客户端变量、独立控制�
     await new Promise((r) => upstream.close(r));
   }
 });
+
+test("宿主装配：热重载后主动向 webserver/entry-url 要 launch token", async () => {
+  const routes = [];
+  const globals = [];
+  const effects = [];
+  const listeners = [];
+  const emitted = [];
+  const gatePort = 41000 + Math.floor(Math.random() * 2000);
+  const token = "t".repeat(32);
+
+  const webServer = {
+    port: 1,
+    getOrigin: () => "http://127.0.0.1:59219",
+    register(route) { routes.push(route); return () => {}; },
+  };
+  const webCtx = {
+    webServer,
+    on(event, cb) {
+      if (event === "webserver/index-inject") {
+        const table = [];
+        cb(table);
+        globals.push(...table);
+        return;
+      }
+      if (event === "webserver/entry-url") {
+        listeners.push(cb);
+        return () => {
+          const i = listeners.indexOf(cb);
+          if (i >= 0) listeners.splice(i, 1);
+        };
+      }
+      return undefined;
+    },
+    emit(target, event, base, entries) {
+      emitted.push({ target, event, base });
+      if (event !== "webserver/entry-url") return;
+      entries.push({ label: "dsh web", url: `${base}/?token=${token}`, open: true });
+      for (const cb of listeners) cb(base, entries);
+    },
+    effect(fn) { const d = fn(); effects.push(d); return d; },
+  };
+  const ctx = {
+    config: {},
+    inject(deps, cb) { assert.deepEqual(deps, ["webServer"]); cb(webCtx); },
+    effect(fn) { const d = fn(); effects.push(d); return d; },
+  };
+
+  apply(ctx, { enabled: true, autoStart: false, gatePort, logLevel: "silent", reconnect: false });
+  assert.equal(routes.length, 1);
+
+  const front = http.createServer((req, res) => routes[0].handler(req, res));
+  await new Promise((r) => front.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${front.address().port}`;
+
+  try {
+    const apiToken = globals.find((g) => g.name === "DEVBRIDGE_REMOTE_TOKEN")?.value;
+    assert.ok(apiToken, "应能取到控制面 token");
+
+    const res = await fetch(`${base}${PREFIX}/api/status`, {
+      headers: { "x-devbridge-api": apiToken },
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.hasLaunchToken, true, "主动请求入口事件后应拿到 launch token");
+    assert.equal(body.launchTokenSource, "event:webserver/entry-url");
+    assert.ok(emitted.some((e) => e.event === "webserver/entry-url"), "应主动 emit 入口事件");
+
+    // 插件卸载（profile 热重载）后不得继续占用长生命周期上下文的监听器与定时器。
+    for (const d of effects.splice(0)) if (typeof d === "function") await d();
+    assert.equal(listeners.length, 0, "卸载后应移除 webserver/entry-url 监听器");
+  } finally {
+    for (const d of effects) if (typeof d === "function") { try { await d(); } catch { /* noop */ } }
+    await new Promise((r) => front.close(r));
+  }
+});
