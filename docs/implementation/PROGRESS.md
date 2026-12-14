@@ -3,27 +3,27 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-12-09 18:52 核对）
+## 现在到哪了（2026-12-14 14:10 核对）
 
-**最新发布 0.2.3，发布通道仍是 OIDC。** GitHub 公开仓库
+**最新发布 0.3.0，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
-npm 包 `dsh-remote-huaweicloud-devbridge@0.2.3` 由 `v0.2.3` tag 经 Trusted Publishing 发布，
+npm 包 `dsh-remote-huaweicloud-devbridge@0.3.0` 由 `v0.3.0` tag 经 Trusted Publishing 发布，
 仓库与账号里都不存在长期发布令牌。
 
 已核对的读数：
 
-- `bash scripts/gate.sh`：**6/6 全绿**（js-check / docs / contracts / secrets / tests / redlines）；
-  `v0.2.3` 的 `publish`
-  （[48284655475](https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge/actions/runs/48284655475)）
+- `bash scripts/gate.sh`：**6/6 全绿**（js-check / docs / contracts / secrets / tests / redlines），
+  本地 83 用例通过；`v0.3.0` 的 `publish`
+  （[49224449074](https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge/actions/runs/49224449074)）
   整条 success（版本校验 → 全量门禁 → 打包预演 → OIDC 发布 → 发布后自检）；
-- npm 侧：`dist-tags.latest = 0.2.3`，tarball 直连 **HTTP 200 / 73,915 字节**，
-  `shasum 1255fb97...`，24 个文件、解包 217,582 字节；带 SLSA provenance（`dist.attestations`）；
+- npm 侧：`dist-tags.latest = 0.3.0`，tarball 直连 **HTTP 200 / 75,171 字节**，
+  `shasum 78aa54f1...`，24 个文件、解包 221,111 字节；带 SLSA provenance（`dist.attestations`）；
 - 0.2.1 修复（spec 0006）：DSH 异常退出留下的 `devbridge host` 会占住隧道，新启动只会无限重连。
   现在只清理父进程为 1 的同隧道残留并重试一次，清不掉就给 `tunnel-busy` 与排查命令；
   12-03 14:46 用真实 CLI 实测占用判定（不动父进程仍在的 host），自愈链路待重启 DSH 复验；
-- 本机 desktop profile 是 `link:` 到工作区；DSH 进程仍是 10:51 启动的那个，插件在 16:01
-  被一次无关的 profile 热更新重新 apply。那次重载换了控制面
-  令牌，已打开的窗口因此一直「未就绪」；修复见 spec 0007（进程级稳定令牌 + 面板 401 提示）。
+- 本机 desktop profile 是 `link:` 到工作区；DSH 进程是 10:55:56 启动的那个，
+  插件在 12:41 重新 apply，加载的是当时工作区的入口事件适配代码（版本仍显示 0.2.3）；
+  0.3.0 的最终代码要重启 DSH 或更新插件后才生效。控制面用进程级稳定令牌（spec 0007），
   `~/.dsh/devbridge-remote/config.json` 已写 `autoStart: true`（`600`）；
 - **远端首屏慢已修复（spec 0008 已归档，随 0.2.2 发布）**：网关新增 brotli 重压缩（在线 q10、预热 q11）
   + 磁盘缓存 + hashed 资源 `immutable` + 启动预热，经插件热重载与隧道 host 重启后已上远端。
@@ -57,7 +57,7 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.3` 由 `v0.2.3` tag 经 Trusted Pu
    拒绝（bypass-2FA 令牌不得执行该操作），网页亦不提供删除单版本入口。
    需要清掉时用支持 WebAuthn 的设备带 OTP 执行 `npm unpublish ...@0.0.0-stage`。
 3. **版本硬编码三处**：`lib/index.js`（2 处）/ `lib/control.js`（1 处），当前与
-   `package.json` 一致（`0.2.3`），
+   `package.json` 一致（`0.3.0`），
    长期改为从 `package.json` 读取；契约测试保证一致且不允许新增第四处。
 4. **本地发版已不可用 bypass 令牌**：策略收紧后只能走 OIDC（打 tag）或带 OTP 的交互式发布。
    这是预期行为，不要为了「图方便」把策略调回去。
@@ -76,6 +76,9 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.2.3` 由 `v0.2.3` tag 经 Trusted Pu
    席位在线，再触发一次无关的 profile 热更新（插件重新 apply），不刷新页面确认席位仍在线。
 10. **103 Early Hints 待中继支持**：DevBridge 中继不透传 1xx，代码已默认关闭；等中继
     修好后去掉 `DSH_DEVBRIDGE_EARLY_HINTS` 开关并复验首屏。
+11. **0.3.0 重启验收**：本机插件仍在跑 12:41 apply 的旧代码；重启 DSH（或从侧边栏更新插件）
+    后确认控制面 `version: 0.3.0`、`hasLaunchToken: true` 且 `launchTokenSource` 为
+    `event:webserver/entry-url`，热重载后监听器不累积。
 
 ## 发布流程（现状）
 
