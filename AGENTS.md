@@ -112,6 +112,9 @@
   顶部版本小节必须与它一致。当前 `lib/index.js` / `lib/control.js` 内还有三处
   `0.1.0` 硬编码，属于**待清理项**；`tests/contracts.test.mjs` 会强制它们与 package.json
   一致，**不允许再新增第四处**。
+- **DSH 兼容范围**：`dsh-plugin/package.json` 的 `engines.dsh` 是唯一真源，DSH 安装 / 激活
+  只按它判定（有它时 DSH peer 区间被忽略）；改支持线要同 commit 改两份 README 的前置说明与
+  `tests/contracts.test.mjs` 的对账用例。
 - **没发版不涨号**：日常改动只往 `CHANGELOG.md` 的 `## 未发布` 追加小节，`version`
   保持上一个已发布版本；只有发版提交才动它。
 - **SemVer**：`MAJOR` = 对外契约不兼容（API / `state.json` / 配置键删改）；`MINOR` =

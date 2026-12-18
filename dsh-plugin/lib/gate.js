@@ -18,7 +18,14 @@ import http from "node:http";
 import net from "node:net";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
-import { Optimizer, MAX_BUFFER_BYTES, preloadTargets } from "./optimize.js";
+import { Optimizer, MAX_BUFFER_BYTES, preloadTargets, decodeResponseBody } from "./optimize.js";
+import {
+  SESSION_PREF_COOKIE, SESSION_PREF_PARAM, shapeSessionListJson, preferenceCookieValue,
+  sessionWindowFromCookie, isSessionListRequest,
+} from "./session-list.js";
+import {
+  FOLLOW_LIMITS, PAGE_LIMITS, injectStreamOptimizer, transformPageBody,
+} from "./stream-optimize.js";
 
 export const COOKIE_NAME = "dbr_session";
 export const LOGIN_PATH = "/__devbridge__/login";
@@ -35,6 +42,9 @@ const STRIP_HEADERS = new Set([
   "forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto",
   "x-forwarded-port", "x-real-ip", "cookie",
 ]);
+
+/** `/api/session/page` 请求体很小（只有地址与窗口参数）；超过这个上限不缓冲。 */
+const MAX_HISTORY_BODY_BYTES = 1024 * 1024;
 
 // ---- 纯函数（便于离线自测） ------------------------------------------------
 
@@ -67,13 +77,20 @@ export function parseCookies(header) {
   return out;
 }
 
-/** 从转发给 DSH 的 Cookie 里剔除网关自己的会话 Cookie。 */
+/** 从转发给 DSH 的 Cookie 里剔除网关自己的会话与偏好 Cookie。 */
 export function stripGateCookie(cookieHeader) {
   const kept = String(cookieHeader || "")
     .split(";")
     .map((s) => s.trim())
-    .filter((s) => s && !s.startsWith(`${COOKIE_NAME}=`));
+    .filter((s) => s && !s.startsWith(`${COOKIE_NAME}=`) && !s.startsWith(`${SESSION_PREF_COOKIE}=`));
   return kept.join("; ");
+}
+
+/** 会话列表窗口偏好 Cookie：只含 all/数字/清除指令，不是凭据，不带上游。 */
+export function sessionPreferenceCookie(value) {
+  const encoded = preferenceCookieValue(value);
+  const maxAge = encoded ? 30 * 24 * 60 * 60 : 0;
+  return `${SESSION_PREF_COOKIE}=${encoded}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax`;
 }
 
 /** 只取 `Set-Cookie` 的 name=value，属性（Path/Max-Age 等）不参与注入。 */
@@ -337,13 +354,13 @@ export class Gate {
   }
 
   /** 认证成功后签发会话 Cookie，并尽力把 DSH 自己的会话一起交给浏览器。 */
-  async #grant(req, res, redirect = "/") {
+  async #grant(req, res, redirect = "/", extraCookies = []) {
     const ip = this.#clientIp(req);
     this.#clearFails(ip);
     const ttl = this.config.sessionTtlMinutes * 60 * 1000;
     const headers = {
       location: redirect,
-      "set-cookie": [sessionCookie(signSession(this.accessToken, ttl, this.now()), ttl)],
+      "set-cookie": [sessionCookie(signSession(this.accessToken, ttl, this.now()), ttl), ...extraCookies],
       "content-type": "text/plain; charset=utf-8",
     };
     const dshCookies = await this.#exchangeLaunchToken();
@@ -415,8 +432,21 @@ export class Gate {
       if (!safeEqual(url.searchParams.get("t") || "", this.accessToken)) {
         return void this.#deny(req, res, 401, "invalid token");
       }
-      await this.#grant(req, res, "/");
+      const extra = url.searchParams.has(SESSION_PREF_PARAM)
+        ? [sessionPreferenceCookie(url.searchParams.get(SESSION_PREF_PARAM))] : [];
+      await this.#grant(req, res, "/", extra);
       return;
+    }
+
+    // 已登录时在首页改会话列表窗口：/?devbridge_sessions=all|<数字>|default。
+    // 写入偏好 Cookie 后回到干净的 "/"，避免把查询串带给 DSH。
+    if (path === "/" && url.searchParams.has(SESSION_PREF_PARAM)) {
+      if (!this.#authorized(req)) return void this.#deny(req, res, 401, "login required");
+      return void send(res, 302, "Redirecting…", {
+        location: "/",
+        "set-cookie": [sessionPreferenceCookie(url.searchParams.get(SESSION_PREF_PARAM))],
+        "content-type": "text/plain; charset=utf-8",
+      });
     }
 
     if (path === ENTER_PATH) {
@@ -434,30 +464,66 @@ export class Gate {
     // 远端整站打不开；不带 Accept 的请求则正常。中继修好前先别发 103，
     // 否则预热优化会把远控入口整站打黑。见 spec 0009。
     if (process.env.DSH_DEVBRIDGE_EARLY_HINTS === "1") this.#earlyHints(req, res);
-    const upstream = http.request({
-      host: this.config.webHost || "127.0.0.1",
-      port: this.webPort,
-      method: req.method,
-      path: req.url,
-      headers: buildUpstreamHeaders(req, this.authority, dshCookies),
-      timeout: 0,
-    }, (up) => {
-      const headers = { ...up.headers };
-      // 上游可能下发 host-only Path=/ Cookie；HTTPS 公网入口下补 SameSite，保持可用。
-      if (headers["set-cookie"]) {
-        headers["set-cookie"] = headers["set-cookie"].map((c) =>
-          /samesite=/i.test(c) ? c : `${c}; SameSite=Lax`);
+    const forward = (body) => {
+      const headers = buildUpstreamHeaders(req, this.authority, dshCookies);
+      if (body !== null) {
+        delete headers["transfer-encoding"];
+        headers["content-length"] = String(Buffer.byteLength(body));
       }
-      this.#relay(req, res, up, headers);
-    });
-    upstream.on("error", (e) => {
-      this.log.warn("上游代理失败:", e.message);
-      if (!res.headersSent) send(res, 502, { error: `DSH Web 不可达: ${e.message}` }, { "content-type": "application/json; charset=utf-8" });
-      else res.destroy();
-    });
-    upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
-    req.pipe(upstream);
-    res.on("close", () => { if (!upstream.destroyed) upstream.destroy(); });
+      const upstream = http.request({
+        host: this.config.webHost || "127.0.0.1",
+        port: this.webPort,
+        method: req.method,
+        path: req.url,
+        headers,
+        timeout: 0,
+      }, (up) => {
+        const responseHeaders = { ...up.headers };
+        // 上游可能下发 host-only Path=/ Cookie；HTTPS 公网入口下补 SameSite，保持可用。
+        if (responseHeaders["set-cookie"]) {
+          responseHeaders["set-cookie"] = responseHeaders["set-cookie"].map((c) =>
+            /samesite=/i.test(c) ? c : `${c}; SameSite=Lax`);
+        }
+        this.#relay(req, res, up, responseHeaders);
+      });
+      upstream.on("error", (e) => {
+        this.log.warn("上游代理失败:", e.message);
+        if (!res.headersSent) send(res, 502, { error: `DSH Web 不可达: ${e.message}` }, { "content-type": "application/json; charset=utf-8" });
+        else res.destroy();
+      });
+      upstream.on("timeout", () => upstream.destroy(new Error("upstream timeout")));
+      if (body !== null) upstream.end(body);
+      else req.pipe(upstream);
+      res.on("close", () => { if (!upstream.destroyed) upstream.destroy(); });
+    };
+
+    // 点「加载更早」走 HTTP `session/page`；在网关收窄窗口，不依赖页面里的 fetch。
+    let pathname = "";
+    try { pathname = new URL(req.url, "http://gate.local").pathname; } catch { /* 非法 URL 原样转发 */ }
+    if (req.method === "POST" && pathname === "/api/session/page") {
+      const chunks = [];
+      let size = 0;
+      let tooLarge = false;
+      req.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > MAX_HISTORY_BODY_BYTES) { tooLarge = true; return; }
+        chunks.push(chunk);
+      });
+      req.on("end", () => {
+        if (tooLarge) {
+          if (!res.headersSent) send(res, 413, { error: "请求体过大" }, { "content-type": "application/json; charset=utf-8" });
+          return;
+        }
+        const raw = Buffer.concat(chunks).toString("utf8");
+        forward(transformPageBody(raw, PAGE_LIMITS));
+      });
+      req.on("error", (e) => {
+        this.log.debug("读取历史分页请求失败:", e.message);
+        if (!res.headersSent) send(res, 400, { error: "请求读取失败" }, { "content-type": "application/json; charset=utf-8" });
+      });
+      return;
+    }
+    forward(null);
   }
 
 
@@ -470,10 +536,18 @@ export class Gate {
     const plan = this.optimizer
       ? this.optimizer.plan(req, status, headers, req.url)
       : { mode: "pass", immutable: false };
+    // `/api/session/list` 全量可达 10 MB；默认只下发最近窗口。即使客户端不支持 br，
+    // 也要缓冲整形后发明文 JSON（见 lib/session-list.js）。
+    const sessionWindow = sessionWindowFromCookie(req.headers?.cookie);
+    const shapeSessions = status === 200 && isSessionListRequest(req) && sessionWindow.mode !== "all";
+    const responseType = String(headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+    const responseEncoding = String(headers?.["content-encoding"] || "").trim().toLowerCase();
+    const injectHtml = status === 200 && req.method === "GET" && responseType === "text/html"
+      && (!responseEncoding || responseEncoding === "gzip" || responseEncoding === "x-gzip" || responseEncoding === "identity");
     // 带内容哈希的构建产物可以永久缓存；文件名变了 URL 就变，不会读到旧内容。
     if (plan.immutable) headers["cache-control"] = "public, max-age=31536000, immutable";
 
-    if (plan.mode !== "br") {
+    if (plan.mode !== "br" && !shapeSessions && !injectHtml) {
       res.writeHead(status, headers);
       up.pipe(res);
       return;
@@ -506,32 +580,83 @@ export class Gate {
       if (overflow || res.destroyed) return;
       const raw = Buffer.concat(chunks);
       chunks.length = 0;
-      void this.#encodeAndSend(req, res, status, headers, raw, plan);
+      void this.#encodeAndSend(req, res, status, headers, raw, plan, shapeSessions ? sessionWindow : null, injectHtml);
     });
   }
 
-  /** 压缩并回写；任何异常都退化成「原样返回已缓冲内容」。 */
-  async #encodeAndSend(req, res, status, headers, raw, plan = {}) {
+  /** 整形会话列表、按协商压缩并回写；任何异常都退化成已缓冲内容，不弄坏页面。 */
+  async #encodeAndSend(req, res, status, headers, raw, plan = {}, sessionWindow = null, injectHtml = false) {
+    let replyBody = raw;
+    let replyHeaders = headers;
     try {
-      const out = await this.optimizer.encodeBuffered({
-        url: req.url, headers, raw, quality: plan.quality, cache: plan.cache !== false,
-      });
+      let compressHeaders = headers;
+      let compressRaw = raw;
+      if (injectHtml) {
+        const plain = await decodeResponseBody(raw, headers);
+        const text = plain.toString("utf8");
+        const injected = injectStreamOptimizer(text, FOLLOW_LIMITS);
+        if (injected !== text) {
+          replyHeaders = { ...headers };
+          delete replyHeaders["content-encoding"];
+          delete replyHeaders["transfer-encoding"];
+          replyHeaders["content-length"] = Buffer.byteLength(injected);
+          replyHeaders["vary"] = replyHeaders["vary"] ? `${replyHeaders["vary"]}, accept-encoding` : "accept-encoding";
+          replyBody = Buffer.from(injected, "utf8");
+          compressHeaders = replyHeaders;
+          compressRaw = replyBody;
+        }
+      }
+      if (sessionWindow) {
+        const answered = await this.#shapeSessionList(headers, raw, sessionWindow);
+        if (answered) {
+          replyHeaders = { ...headers };
+          delete replyHeaders["content-encoding"];
+          delete replyHeaders["transfer-encoding"];
+          replyHeaders["content-length"] = answered.buffer.length;
+          replyHeaders["vary"] = replyHeaders["vary"] ? `${replyHeaders["vary"]}, Cookie` : "Cookie";
+          replyHeaders["x-devbridge-sessions"] = `${answered.stats.kept}/${answered.stats.total}`;
+          replyBody = answered.buffer;
+          compressHeaders = replyHeaders;
+          compressRaw = answered.buffer;
+        }
+      }
+      if (plan.mode === "br" && this.optimizer) {
+        const out = await this.optimizer.encodeBuffered({
+          url: req.url, headers: compressHeaders, raw: compressRaw,
+          quality: plan.quality, cache: plan.cache !== false,
+        });
+        if (res.destroyed) return;
+        const reply = { ...replyHeaders };
+        delete reply["content-length"];
+        delete reply["transfer-encoding"];
+        reply["content-encoding"] = "br";
+        reply["content-length"] = out.body.length;
+        reply["vary"] = reply["vary"] ? `${reply["vary"]}, accept-encoding` : "accept-encoding";
+        reply["x-devbridge-cache"] = out.hit ? "hit" : "miss";
+        res.writeHead(status, reply);
+        res.end(out.body);
+        return;
+      }
       if (res.destroyed) return;
-      const reply = { ...headers };
-      delete reply["content-length"];
-      delete reply["transfer-encoding"];
-      reply["content-encoding"] = "br";
-      reply["content-length"] = out.body.length;
-      reply["vary"] = reply["vary"] ? `${reply["vary"]}, accept-encoding` : "accept-encoding";
-      reply["x-devbridge-cache"] = out.hit ? "hit" : "miss";
-      res.writeHead(status, reply);
-      res.end(out.body);
+      res.writeHead(status, replyHeaders);
+      res.end(replyBody);
     } catch (e) {
-      this.log.warn("brotli 压缩失败，回退原样:", e.message);
+      this.log.warn("响应整形或压缩失败，回退已缓冲内容:", e.message);
       if (res.destroyed || res.headersSent) return;
-      res.writeHead(status, headers);
-      res.end(raw);
+      res.writeHead(status, replyHeaders);
+      res.end(replyBody);
     }
+  }
+
+  /** 解压并整形 `/api/session/list`；响应不是可识别的 JSON 时返回 null 原样透传。 */
+  async #shapeSessionList(headers, raw, window) {
+    const type = String(headers?.["content-type"] || "").split(";")[0].trim().toLowerCase();
+    if (type !== "application/json") return null;
+    const encoding = String(headers?.["content-encoding"] || "").trim().toLowerCase();
+    if (encoding && encoding !== "gzip" && encoding !== "x-gzip" && encoding !== "identity") return null;
+    const plain = await decodeResponseBody(raw, headers);
+    const shaped = shapeSessionListJson(plain, window.limit);
+    return shaped;
   }
 
   /**

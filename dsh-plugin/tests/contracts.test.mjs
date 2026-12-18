@@ -113,7 +113,7 @@ test("构建产物：lib/client.js 与 web/panel.js + 模板一致", () => {
     "改了 web/panel.js 就跑 npm run build:client；不要手改 lib/client.js");
 });
 
-test("包声明：files / main / exports 指向的路径都存在", () => {
+test("包声明：files / main / exports 文件存在，engines 写明 DSH 支持线", () => {
   for (const rel of pkg.files) {
     assert.ok(fs.existsSync(path.join(PLUGIN, rel)), `package.json files 缺 ${rel}`);
   }
@@ -122,4 +122,12 @@ test("包声明：files / main / exports 指向的路径都存在", () => {
     assert.ok(fs.existsSync(path.join(PLUGIN, rel)), `exports 指向的文件不存在：${rel}`);
   }
   assert.equal(pkg.license, "MIT", "开源许可证必须与 LICENSE 一致");
+  assert.ok(typeof pkg.engines?.dsh === "string" && pkg.engines.dsh.trim(),
+    "缺 engines.dsh：DSH 会放行任意版本，版本不匹配只能在运行期暴露");
+  assert.doesNotMatch(pkg.engines.dsh, /workspace:/,
+    "engines.dsh 写 workspace: 会让所有版本都被拒");
+  for (const doc of ["README.md", "dsh-plugin/README.md"]) {
+    assert.ok(read(doc).includes(pkg.engines.dsh),
+      `${doc} 的前置说明必须写出同一串 DSH 区间`);
+  }
 });

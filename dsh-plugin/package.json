@@ -46,7 +46,8 @@
     }
   },
   "engines": {
-    "node": ">=22.5"
+    "node": ">=22.5",
+    "dsh": "^0.3.0-rc.1"
   },
   "keywords": [
     "dsh",

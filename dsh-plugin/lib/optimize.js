@@ -22,6 +22,13 @@ import { promisify } from "node:util";
 const brotliCompress = promisify(zlib.brotliCompress);
 const gunzip = promisify(zlib.gunzip);
 
+/** 解掉上游传输压缩，得到原始响应字节；只认 DSH 实际会发的 gzip 与明文。 */
+export async function decodeResponseBody(raw, headers) {
+  const encoding = String(headers?.["content-encoding"] || "").trim().toLowerCase();
+  if (encoding === "gzip" || encoding === "x-gzip") return gunzip(raw);
+  return raw;
+}
+
 /** 单个响应最多缓冲多少字节再决定压不压；超过就回退流式透传。 */
 export const MAX_BUFFER_BYTES = 32 * 1024 * 1024;
 /** 内存里最多留多少压缩结果。 */
@@ -168,7 +175,7 @@ export class Optimizer {
    * 线上字节可能不同，按线上字节做键会让缓存永远命不中。
    */
   async encodeBuffered({ url, headers, raw, quality = BROTLI_QUALITY, cache = true }) {
-    const plain = await this.#decode(raw, headers);
+    const plain = await decodeResponseBody(raw, headers);
     const key = this.key(url, headers, plain);
     const cached = cache ? this.#memoryGet(key) || await this.#diskGet(key) : null;
     if (cached) {
@@ -217,12 +224,6 @@ export class Optimizer {
       this.log?.debug?.("预热失败:", e.message);
       return false;
     }
-  }
-
-  async #decode(raw, headers) {
-    const encoding = String(headers?.["content-encoding"] || "").trim().toLowerCase();
-    if (encoding === "gzip" || encoding === "x-gzip") return gunzip(raw);
-    return raw;
   }
 
   #memoryGet(key) {

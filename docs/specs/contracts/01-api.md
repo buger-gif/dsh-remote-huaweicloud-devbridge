@@ -46,7 +46,8 @@
 
 | 路径 | 作用 |
 | --- | --- |
-| `/?t=<令牌>` | 扫码一次性入口，校验后签发会话 Cookie |
+| `/?t=<令牌>` | 扫码一次性入口，校验后签发会话 Cookie；可同时带 `devbridge_sessions` 偏好 |
+| `/?devbridge_sessions=all\|<数字>\|default` | 已登录时写偏好 Cookie `dbr_sessions` 并跳回首页；默认只回最近 200 个根会话窗口，`all` 恢复全量，偏好 Cookie 不转发给 DSH |
 | `/__devbridge__/login` | 登录页（GET）/ 提交令牌（POST） |
 | `/__devbridge__/enter` | 已登录时重新签发 Cookie |
 | `/__devbridge__/logout` | 清除会话 Cookie |

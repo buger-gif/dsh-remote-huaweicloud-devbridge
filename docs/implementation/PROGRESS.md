@@ -3,7 +3,7 @@
 > 新会话第一读取点。本文是**唯一允许写时效指针**的地方：就地改写，不做沿革。
 > 开源标准与红线在 `AGENTS.md`，文档规矩在 `docs/README.md`。
 
-## 现在到哪了（2026-12-14 14:10 核对）
+## 现在到哪了（2026-12-18 00:15 核对）
 
 **最新发布 0.3.0，发布通道仍是 OIDC。** GitHub 公开仓库
 <https://github.com/buger-gif/dsh-remote-huaweicloud-devbridge>（topics `dsh` / `dsh-plugin`）；
@@ -21,9 +21,8 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.3.0` 由 `v0.3.0` tag 经 Trusted Pu
 - 0.2.1 修复（spec 0006）：DSH 异常退出留下的 `devbridge host` 会占住隧道，新启动只会无限重连。
   现在只清理父进程为 1 的同隧道残留并重试一次，清不掉就给 `tunnel-busy` 与排查命令；
   12-03 14:46 用真实 CLI 实测占用判定（不动父进程仍在的 host），自愈链路待重启 DSH 复验；
-- 本机 desktop profile 是 `link:` 到工作区；DSH 进程是 10:55:56 启动的那个，
-  插件在 12:41 重新 apply，加载的是当时工作区的入口事件适配代码（版本仍显示 0.2.3）；
-  0.3.0 的最终代码要重启 DSH 或更新插件后才生效。控制面用进程级稳定令牌（spec 0007），
+- 本机 desktop profile 是 `link:` 到工作区；2026-12-17 23:31 用插件管理禁/启一次重新 apply，
+  控制面令牌进程内稳定、隧道 URL 未变（新 host pid），新网关代码已生效（版本号待发版时核对）；
   `~/.dsh/devbridge-remote/config.json` 已写 `autoStart: true`（`600`）；
 - **远端首屏慢已修复（spec 0008 已归档，随 0.2.2 发布）**：网关新增 brotli 重压缩（在线 q10、预热 q11）
   + 磁盘缓存 + hashed 资源 `immutable` + 启动预热，经插件热重载与隧道 host 重启后已上远端。
@@ -35,11 +34,13 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.3.0` 由 `v0.3.0` tag 经 Trusted Pu
   且不写缓存，网关 TTFB 1.87 s → 0.56–0.90 s，经隧道 2.11 s → 约 1.3–1.6 s；
   首屏预热失败最多重试 3 轮。103 Early Hints 本地可用，但实测 DevBridge 中继不透传
   1xx、会把 HTML 导航吞成空 200，已默认关闭（`DSH_DEVBRIDGE_EARLY_HINTS=1` 才开）。
-  81 用例 + 静态门禁全绿。剩余可做的：Service Worker 离线首屏、HTML
-  stale-while-revalidate，收益各约 0.3–0.6 s，未动手；
-- 0.2.0 的失败限流 `10 → 100`、面板「重置失败计数」（spec 0004）与自启动开关持久化
-  （spec 0005）已发布，spec 仍待重启逐项验收；
-- 0.1.x 历史：0001 端口自动对账、0002 旧会话 Cookie 刷新、0003 DNS rebinding 修复均已归档实测；
+  81 用例 + 静态门禁全绿。Service Worker 离线首屏、HTML stale-while-revalidate 未动手；
+- **会话列表与长会话首屏瘦身（spec 0012/0013 已归档，待发 0.3.1）**：网关整形 `/api/session/list`，
+  默认最近 200 个根锚点 + 子代理/运行中/祖先链；线上 8027 行/915,938 B → 361 行/43,304 B（-95.3%），
+  `?devbridge_sessions=all` 恢复全量。会话详情 `session/follow` 首屏由 500 收窄为 5 条/1 回合，
+  `session/page` 为 20 条/5 条/1 回合；重会话首屏 2,604,717→169,826 B（-93.5%）、1364→33 事件；101 用例 + 全量门禁全绿，未提交/未发版。
+- 0.2.0 的失败限流 10→100、重置失败计数（0004）与自启动持久化（0005）已发布待重启验收；
+  0.1.x 的 0001 端口对账、0002 会话 Cookie 刷新、0003 DNS rebinding 修复均已归档实测；
 - 包设置页 Trusted Publisher：`buger-gif` / 本仓库 / `publish.yml`，状态 **Valid**，
   权限 `npm publish` + `npm stage publish` + `npm dist-tag`；`NPM_TOKEN` 已删除，历史 token 已吊销；
 - 插件市场：收录 PR
@@ -76,9 +77,10 @@ npm 包 `dsh-remote-huaweicloud-devbridge@0.3.0` 由 `v0.3.0` tag 经 Trusted Pu
    席位在线，再触发一次无关的 profile 热更新（插件重新 apply），不刷新页面确认席位仍在线。
 10. **103 Early Hints 待中继支持**：DevBridge 中继不透传 1xx，代码已默认关闭；等中继
     修好后去掉 `DSH_DEVBRIDGE_EARLY_HINTS` 开关并复验首屏。
-11. **0.3.0 重启验收**：本机插件仍在跑 12:41 apply 的旧代码；重启 DSH（或从侧边栏更新插件）
-    后确认控制面 `version: 0.3.0`、`hasLaunchToken: true` 且 `launchTokenSource` 为
-    `event:webserver/entry-url`，热重载后监听器不累积。
+11. **0.3.0 发版验收**：本机已 23:31 重新 apply；发版时核对控制面 `version: 0.3.0`、
+    `hasLaunchToken: true`、`launchTokenSource: event:webserver/entry-url` 与监听器不累积。
+12. **spec 0011 待重启复验**：`engines.dsh` 已声明为 `^0.3.0-rc.1`；重启 DSH 后插件应仍为
+    active，临时改成 `^0.4.0` 应被拒并报 `incompatible-version`，验完恢复再归档 spec。
 
 ## 发布流程（现状）
 
